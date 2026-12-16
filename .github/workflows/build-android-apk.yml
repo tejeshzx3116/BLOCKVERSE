@@ -1,3 +1,4 @@
+
 name: Build BLOCKVERSE Android APK
 
 on:
@@ -27,14 +28,17 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
-    
-      - name: Install dependencies and sync Capacitor Android
+
+      - name: Install dependencies and generate Android icons
         run: |
           npm install
+          npm install --no-save @capacitor/assets
+          npx capacitor-assets generate --android
           npm run build
           npx cap sync android
 
@@ -61,3 +65,4 @@ jobs:
           path: artifacts/BLOCKVERSE-v1.0.apk
           if-no-files-found: error
           retention-days: 30
+
