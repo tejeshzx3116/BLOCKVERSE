@@ -1,0 +1,6 @@
+{
+  "name": "BLOCKVERSE",
+  "description": "A playable 3D voxel sandbox survival game built with Three.js and WebGL featuring infinite procedural biomes, mining, crafting, dynamic weather, creatures, and mobile controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

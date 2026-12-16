@@ -1,0 +1,9 @@
+{
+	"appId": "com.teanjugames.blockverse",
+	"appName": "BLOCKVERSE",
+	"webDir": "dist",
+	"android": {
+		"allowMixedContent": false,
+		"backgroundColor": "#0e1318"
+	}
+}
