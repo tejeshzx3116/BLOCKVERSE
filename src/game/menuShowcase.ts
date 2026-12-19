@@ -710,7 +710,7 @@ export class MenuShowcaseScene {
   public configureQuality(quality: GraphicsQuality, isSoftwareGl: boolean) {
     const shadows = !isSoftwareGl && quality !== 'low';
     this.sunLight.castShadow = shadows;
-    const mapSize = quality === 'high' ? 1536 : 1024;
+    const mapSize = quality === 'high' || quality === 'ultra' ? 1536 : 1024;
     if (this.sunLight.shadow.mapSize.width !== mapSize) {
       this.sunLight.shadow.mapSize.set(mapSize, mapSize);
       this.sunLight.shadow.map?.dispose();

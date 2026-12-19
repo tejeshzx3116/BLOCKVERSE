@@ -3,7 +3,7 @@ import { BLOCK_DEFS, getItemDef } from './blocks';
 import { BlockType, ItemId } from './types';
 
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 8;
+export const ATLAS_ROWS = 16;
 export const TILE_SIZE = 16;
 
 function mulberry32(seed: number) {
@@ -673,20 +673,413 @@ function paintAtlas(ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = '#f5d0fe';
     ctx.fillRect(ox + 6, oy + 6, 4, 4);
   }
+  // 64: Blast Furnace Top
+  {
+    const [ox, oy] = pos(64);
+    drawNoiseTile(ctx, ox, oy, ['#475569', '#3f4b5c', '#526074'], 301);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 3, oy + 3, 10, 10);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(ox + 4, oy + 4, 8, 8);
+  }
+  // 65: Blast Furnace Side/Front
+  {
+    const [ox, oy] = pos(65);
+    drawNoiseTile(ctx, ox, oy, ['#475569', '#334155', '#526074'], 302);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 2, oy + 7, 12, 7);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(ox + 4, oy + 9, 8, 4);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(ox + 6, oy + 10, 4, 2);
+  }
+  // 66: Smoker Top
+  {
+    const [ox, oy] = pos(66);
+    drawNoiseTile(ctx, ox, oy, ['#6b4423', '#5c3a1e', '#784e2a'], 303);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(ox + 4, oy + 4, 8, 8);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+  }
+  // 67: Smoker Side/Front
+  {
+    const [ox, oy] = pos(67);
+    drawNoiseTile(ctx, ox, oy, ['#6b4423', '#5c3a1e', '#784e2a'], 304);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(ox + 2, oy + 6, 12, 8);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 4, oy + 8, 8, 5);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(ox + 5, oy + 10, 6, 2);
+  }
+  // 68: Stonecutter Top (saw slot)
+  {
+    const [ox, oy] = pos(68);
+    drawNoiseTile(ctx, ox, oy, ['#94a3b8', '#8391a6', '#a3b1c4'], 305);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 2, oy + 7, 12, 2);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(ox + 4, oy + 6, 8, 1);
+  }
+  // 69: Stonecutter Side
+  {
+    const [ox, oy] = pos(69);
+    drawNoiseTile(ctx, ox, oy, ['#94a3b8', '#7e8ba0'], 306);
+    ctx.fillStyle = '#7c5328';
+    ctx.fillRect(ox, oy + 7, 16, 9);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(ox + 2, oy + 9, 12, 5);
+  }
+  // 70: Smithing Table Top
+  {
+    const [ox, oy] = pos(70);
+    drawNoiseTile(ctx, ox, oy, ['#334155', '#273244', '#3f4d63'], 307);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(ox + 3, oy + 4, 10, 3);
+    ctx.fillRect(ox + 5, oy + 9, 6, 3);
+  }
+  // 71: Smithing Table Side
+  {
+    const [ox, oy] = pos(71);
+    drawNoiseTile(ctx, ox, oy, ['#5b3421', '#4a291a'], 308);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox, oy, 16, 4);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(ox + 4, oy + 7, 3, 6);
+    ctx.fillRect(ox + 9, oy + 7, 3, 6);
+  }
+  // 72: Crafter Top (3x3 copper-trimmed grid)
+  {
+    const [ox, oy] = pos(72);
+    drawNoiseTile(ctx, ox, oy, ['#64748b', '#526074'], 309);
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(ox, oy, 16, 2);
+    ctx.fillRect(ox, oy + 14, 16, 2);
+    ctx.fillStyle = '#1e293b';
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        ctx.fillRect(ox + 2 + c * 4, oy + 3 + r * 4, 3, 3);
+      }
+    }
+  }
+  // 73: Crafter Side (redstone face)
+  {
+    const [ox, oy] = pos(73);
+    drawNoiseTile(ctx, ox, oy, ['#64748b', '#475569'], 310);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(ox + 5, oy + 4, 6, 2);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 4, oy + 8, 8, 4);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(ox + 6, oy + 9, 4, 2);
+  }
+  // 74: Anvil Top
+  {
+    const [ox, oy] = pos(74);
+    drawNoiseTile(ctx, ox, oy, ['#334155', '#273142', '#475569'], 311);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(ox + 1, oy + 1, 14, 1);
+  }
+  // 75: Anvil Side
+  {
+    const [ox, oy] = pos(75);
+    drawNoiseTile(ctx, ox, oy, ['#1e293b', '#273244'], 312);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(ox + 1, oy + 2, 14, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(ox + 5, oy + 6, 6, 5);
+    ctx.fillRect(ox + 2, oy + 11, 12, 4);
+  }
+  // 76: Grindstone Top
+  {
+    const [ox, oy] = pos(76);
+    drawNoiseTile(ctx, ox, oy, ['#9ca3af', '#858d99', '#adb4bf'], 313);
+    ctx.fillStyle = '#7c5328';
+    ctx.fillRect(ox + 1, oy + 6, 2, 4);
+    ctx.fillRect(ox + 13, oy + 6, 2, 4);
+  }
+  // 77: Grindstone Side
+  {
+    const [ox, oy] = pos(77);
+    drawNoiseTile(ctx, ox, oy, ['#7c5328', '#6b4620'], 314);
+    ctx.fillStyle = '#9ca3af';
+    ctx.fillRect(ox + 4, oy + 2, 8, 8);
+    ctx.fillStyle = '#6b7280';
+    ctx.fillRect(ox + 5, oy + 4, 6, 4);
+  }
+  // 78: Enchanting Table Top
+  {
+    const [ox, oy] = pos(78);
+    drawNoiseTile(ctx, ox, oy, ['#991b1b', '#7f1d1d', '#b91c1c'], 315);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox, oy, 3, 3);
+    ctx.fillRect(ox + 13, oy, 3, 3);
+    ctx.fillRect(ox, oy + 13, 3, 3);
+    ctx.fillRect(ox + 13, oy + 13, 3, 3);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(ox + 5, oy + 4, 6, 8);
+  }
+  // 79: Enchanting Table Side
+  {
+    const [ox, oy] = pos(79);
+    drawNoiseTile(ctx, ox, oy, ['#1e1b4b', '#17153b', '#27235d'], 316);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(ox, oy, 16, 4);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox + 2, oy + 2, 2, 4);
+    ctx.fillRect(ox + 12, oy + 2, 2, 4);
+  }
+  // 80: Loom Top (warp threads)
+  {
+    const [ox, oy] = pos(80);
+    drawNoiseTile(ctx, ox, oy, ['#a16207', '#8c5506'], 317);
+    ctx.fillStyle = '#f8fafc';
+    for (let x = 2; x < 14; x += 2) ctx.fillRect(ox + x, oy + 2, 1, 12);
+  }
+  // 81: Loom Side
+  {
+    const [ox, oy] = pos(81);
+    drawNoiseTile(ctx, ox, oy, ['#b45309', '#92400e'], 318);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(ox + 3, oy + 3, 10, 5);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(ox + 3, oy + 8, 10, 1);
+  }
+  // 82: Brewing Stand Top
+  {
+    const [ox, oy] = pos(82);
+    drawNoiseTile(ctx, ox, oy, ['#475569', '#334155'], 319);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+    ctx.fillStyle = '#c084fc';
+    ctx.fillRect(ox + 2, oy + 2, 3, 3);
+    ctx.fillRect(ox + 11, oy + 2, 3, 3);
+    ctx.fillRect(ox + 6, oy + 12, 4, 3);
+  }
+  // 83: Brewing Stand Side
+  {
+    const [ox, oy] = pos(83);
+    drawNoiseTile(ctx, ox, oy, ['#334155', '#1e293b'], 320);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(ox + 7, oy + 2, 2, 12);
+    ctx.fillStyle = '#ec4899';
+    ctx.fillRect(ox + 2, oy + 8, 3, 5);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox + 11, oy + 8, 3, 5);
+  }
+  // 84: Cartography Table Top (map sheet)
+  {
+    const [ox, oy] = pos(84);
+    drawNoiseTile(ctx, ox, oy, ['#78350f', '#6b2f0c'], 321);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(ox + 2, oy + 2, 12, 12);
+    ctx.fillStyle = '#65a30d';
+    ctx.fillRect(ox + 3, oy + 3, 6, 5);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(ox + 9, oy + 6, 4, 6);
+  }
+  // 85: Cartography Table Side
+  {
+    const [ox, oy] = pos(85);
+    drawNoiseTile(ctx, ox, oy, ['#5c3a21', '#4b2f1a'], 322);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox + 3, oy + 5, 4, 4);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(ox + 9, oy + 4, 4, 6);
+  }
+  // 86: Composter Top (organic soil bed)
+  {
+    const [ox, oy] = pos(86);
+    drawNoiseTile(ctx, ox, oy, ['#7c5328', '#6b4620'], 323);
+    ctx.fillStyle = '#3f6212';
+    ctx.fillRect(ox + 2, oy + 2, 12, 12);
+    ctx.fillStyle = '#65a30d';
+    ctx.fillRect(ox + 4, oy + 5, 4, 3);
+    ctx.fillRect(ox + 9, oy + 8, 3, 3);
+  }
+  // 87: Composter Side
+  {
+    const [ox, oy] = pos(87);
+    drawNoiseTile(ctx, ox, oy, ['#7c5328', '#6b4620'], 324);
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(ox, oy + 3, 16, 1);
+    ctx.fillRect(ox, oy + 8, 16, 1);
+    ctx.fillRect(ox, oy + 13, 16, 1);
+  }
+  // 88: Cauldron Top (water basin)
+  {
+    const [ox, oy] = pos(88);
+    drawNoiseTile(ctx, ox, oy, ['#334155', '#1e293b'], 325);
+    ctx.fillStyle = '#0ea5e9';
+    ctx.fillRect(ox + 2, oy + 2, 12, 12);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillRect(ox + 4, oy + 4, 4, 2);
+  }
+  // 89: Cauldron Side
+  {
+    const [ox, oy] = pos(89);
+    drawNoiseTile(ctx, ox, oy, ['#334155', '#273244', '#475569'], 326);
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(ox + 4, oy + 13, 3, 3);
+    ctx.fillRect(ox + 9, oy + 13, 3, 3);
+  }
+  // 90: Polished Granite
+  drawBrickPattern(ctx, ...pos(90), ['#a66353', '#995849', '#b57060'], '#6b3e33', 327);
+  // 91: Polished Diorite
+  drawBrickPattern(ctx, ...pos(91), ['#e5e7eb', '#d1d5db', '#f3f4f6'], '#9ca3af', 328);
+  // 92: Polished Andesite
+  drawBrickPattern(ctx, ...pos(92), ['#8f969e', '#7e868f', '#9ca3ab'], '#5a6168', 329);
+  // 93: Chiseled Stone
+  {
+    const [ox, oy] = pos(93);
+    drawNoiseTile(ctx, ox, oy, ['#80858c', '#747980'], 330);
+    ctx.strokeStyle = '#3f444a';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox + 1.5, oy + 1.5, 13, 13);
+    ctx.strokeRect(ox + 4.5, oy + 4.5, 7, 7);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+  }
+  // 94: Cut Sandstone
+  {
+    const [ox, oy] = pos(94);
+    drawNoiseTile(ctx, ox, oy, ['#e3c88d', '#d6b97c', '#ecd39d'], 331);
+    ctx.fillStyle = '#b89b62';
+    ctx.fillRect(ox, oy + 2, 16, 1);
+    ctx.fillRect(ox, oy + 13, 16, 1);
+  }
+  // 95: Smooth Stone
+  {
+    const [ox, oy] = pos(95);
+    drawNoiseTile(ctx, ox, oy, ['#a1a5ab', '#969ba1', '#aeb2b8'], 332);
+    ctx.strokeStyle = '#6b7280';
+    ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
+  }
 }
 
+export const ATLAS_RENDER_SCALE = 2; // Crisp 32x32 rendered tiles from 16x16 voxel motifs (256x512 atlas)
+export const RENDER_TILE_SIZE = TILE_SIZE * ATLAS_RENDER_SCALE;
+
+let cachedBaseAtlasCanvas: HTMLCanvasElement | null = null;
 let cachedAtlasCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * Deterministic sub-pixel voxel polish:
+ * Upscales the crisp 16x16 pixel-art atlas to 32x32 with subtle micro-grain,
+ * sunlit edge bevels, and crevice depth so every block looks sharper and more
+ * cohesive while staying 100% faithful to Minecraft-style voxel pixel art.
+ */
+function buildEnhancedAtlasCanvas(srcCanvas: HTMLCanvasElement): HTMLCanvasElement {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const srcCtx = srcCanvas.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = w * ATLAS_RENDER_SCALE;
+  outCanvas.height = h * ATLAS_RENDER_SCALE;
+  const outCtx = outCanvas.getContext('2d')!;
+  outCtx.imageSmoothingEnabled = false;
+  const outImg = outCtx.createImageData(outCanvas.width, outCanvas.height);
+  const out = outImg.data;
+
+  const lumAt = (x: number, y: number): number => {
+    const cx = Math.max(0, Math.min(w - 1, x));
+    const cy = Math.max(0, Math.min(h - 1, y));
+    const i = (cy * w + cx) * 4;
+    return 0.299 * srcData[i] + 0.587 * srcData[i + 1] + 0.114 * srcData[i + 2];
+  };
+
+  for (let sy = 0; sy < h; sy++) {
+    const tileY = sy % TILE_SIZE;
+    const isTopEdge = tileY === 0;
+    const isBotEdge = tileY === TILE_SIZE - 1;
+    for (let sx = 0; sx < w; sx++) {
+      const tileX = sx % TILE_SIZE;
+      const isLeftEdge = tileX === 0;
+      const isRightEdge = tileX === TILE_SIZE - 1;
+
+      const si = (sy * w + sx) * 4;
+      const r = srcData[si];
+      const g = srcData[si + 1];
+      const b = srcData[si + 2];
+      const a = srcData[si + 3];
+      if (a < 8) continue;
+
+      const lSelf = 0.299 * r + 0.587 * g + 0.114 * b;
+      const lUp = isTopEdge ? lSelf : lumAt(sx, sy - 1);
+      const lDown = isBotEdge ? lSelf : lumAt(sx, sy + 1);
+      const lLeft = isLeftEdge ? lSelf : lumAt(sx - 1, sy);
+      const lRight = isRightEdge ? lSelf : lumAt(sx + 1, sy);
+
+      // Gentle directional micro-bevel based on neighboring pixel luminance
+      const bevelUp = Math.max(-10, Math.min(10, (lSelf - lUp) * 0.16));
+      const bevelDown = Math.max(-10, Math.min(10, (lDown - lSelf) * 0.14));
+      const bevelLeft = Math.max(-8, Math.min(8, (lSelf - lLeft) * 0.12));
+      const bevelRight = Math.max(-8, Math.min(8, (lRight - lSelf) * 0.1));
+
+      // Deterministic 2x2 crisp micro-grain hash (keeps textures rich close up)
+      const hBase = Math.imul(sx * 73856093 ^ sy * 19349663, 2654435761) >>> 0;
+
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const ox = sx * 2 + dx;
+          const oy = sy * 2 + dy;
+          const oi = (oy * outCanvas.width + ox) * 4;
+
+          const subHash = (hBase ^ (dx * 374761393 + dy * 668265263)) >>> 0;
+          const microGrain = ((subHash & 15) / 15 - 0.5) * (a > 240 ? 9 : 4);
+          const edgeBoost =
+            (dy === 0 ? bevelUp : -bevelDown) + (dx === 0 ? bevelLeft : -bevelRight);
+          // Slight crisp contact vignette inside opaque border pixels for cleaner block seams
+          const borderShade =
+            a > 240
+              ? (isTopEdge && dy === 0) || (isLeftEdge && dx === 0)
+                ? 3
+                : (isBotEdge && dy === 1) || (isRightEdge && dx === 1)
+                  ? -4
+                  : 0
+              : 0;
+
+          const delta = microGrain + edgeBoost * 0.55 + borderShade;
+          out[oi] = clampByte(r + delta);
+          out[oi + 1] = clampByte(g + delta);
+          out[oi + 2] = clampByte(b + delta);
+          out[oi + 3] = a;
+        }
+      }
+    }
+  }
+
+  outCtx.putImageData(outImg, 0, 0);
+  return outCanvas;
+}
+
+export function getBaseAtlasCanvas(): HTMLCanvasElement {
+  if (!cachedBaseAtlasCanvas) {
+    const raw = document.createElement('canvas');
+    raw.width = ATLAS_COLS * TILE_SIZE;
+    raw.height = ATLAS_ROWS * TILE_SIZE;
+    const rawCtx = raw.getContext('2d')!;
+    rawCtx.imageSmoothingEnabled = false;
+    paintAtlas(rawCtx);
+    cachedBaseAtlasCanvas = buildEnhancedAtlasCanvas(raw);
+  }
+  return cachedBaseAtlasCanvas;
+}
 
 export function createBlockAtlasTexture(): {
   texture: THREE.CanvasTexture;
   canvas: HTMLCanvasElement;
 } {
+  const base = getBaseAtlasCanvas();
   const canvas = document.createElement('canvas');
-  canvas.width = ATLAS_COLS * TILE_SIZE;
-  canvas.height = ATLAS_ROWS * TILE_SIZE;
+  canvas.width = base.width;
+  canvas.height = base.height;
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
-  paintAtlas(ctx);
+  ctx.drawImage(base, 0, 0);
   cachedAtlasCanvas = canvas;
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -701,10 +1094,61 @@ export function createBlockAtlasTexture(): {
   return { texture, canvas };
 }
 
+/**
+ * Seamlessly tileable 64x64 flowing caustic water texture for animated surface motion.
+ */
+export function paintAnimatedWaterCanvas(canvas: HTMLCanvasElement, tintHex?: string) {
+  const size = canvas.width;
+  const ctx = canvas.getContext('2d')!;
+  const [tr, tg, tb] = hexToRgb(tintHex && /^#[0-9a-fA-F]{6}$/.test(tintHex) ? tintHex : '#2a8fe0');
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / size) * Math.PI * 2;
+      // Smooth periodic interference waves so UV scrolling tiles seamlessly with zero seams
+      const w1 = Math.sin(nx * 2 + ny * 1.0);
+      const w2 = Math.cos(nx * 1 - ny * 2.0 + 1.1);
+      const w3 = Math.sin(nx * 3 + ny * 3.0 + 0.6) * 0.5;
+      const wave = (w1 + w2 + w3) / 2.5; // -1..1
+      const caustic = Math.pow(Math.max(0, 1 - Math.abs(wave - 0.15) * 2.2), 2.4);
+      const pixelStep = ((x + y) & 1) === 0 ? 3 : -2;
+
+      const idx = (y * size + x) * 4;
+      d[idx] = clampByte(tr + wave * 18 + caustic * 78 + pixelStep);
+      d[idx + 1] = clampByte(tg + wave * 22 + caustic * 84 + pixelStep);
+      d[idx + 2] = clampByte(tb + wave * 16 + caustic * 62 + pixelStep);
+      d[idx + 3] = clampByte(205 + caustic * 36);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+export function createAnimatedWaterTexture(tintHex?: string): {
+  texture: THREE.CanvasTexture;
+  canvas: HTMLCanvasElement;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  paintAnimatedWaterCanvas(canvas, tintHex);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return { texture, canvas };
+}
+
 export function getTileUVs(tileIndex: number): [number, number, number, number] {
   const col = tileIndex % ATLAS_COLS;
   const row = Math.floor(tileIndex / ATLAS_COLS);
-  const eps = 0.0018;
+  const eps = 0.0014;
   const u0 = col / ATLAS_COLS + eps;
   const u1 = (col + 1) / ATLAS_COLS - eps;
   const v1 = 1 - row / ATLAS_ROWS - eps;
@@ -746,14 +1190,24 @@ export function createCrackTextures(): THREE.CanvasTexture[] {
 
 const iconCache = new Map<string, string>();
 
+export function clearIconCache() {
+  iconCache.clear();
+}
+
+export function setActiveAtlasCanvas(canvas: HTMLCanvasElement) {
+  cachedAtlasCanvas = canvas;
+  iconCache.clear();
+}
+
 function ensureAtlasCanvas(): HTMLCanvasElement {
   if (!cachedAtlasCanvas) {
+    const base = getBaseAtlasCanvas();
     const canvas = document.createElement('canvas');
-    canvas.width = ATLAS_COLS * TILE_SIZE;
-    canvas.height = ATLAS_ROWS * TILE_SIZE;
+    canvas.width = base.width;
+    canvas.height = base.height;
     const ctx = canvas.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
-    paintAtlas(ctx);
+    ctx.drawImage(base, 0, 0);
     cachedAtlasCanvas = canvas;
   }
   return cachedAtlasCanvas;
@@ -769,9 +1223,9 @@ function drawBlockIsoIcon(blockType: BlockType): string {
   ctx.imageSmoothingEnabled = false;
 
   if (blockType === BlockType.TORCH) {
-    const tx = (def.tiles.side % ATLAS_COLS) * TILE_SIZE;
-    const ty = Math.floor(def.tiles.side / ATLAS_COLS) * TILE_SIZE;
-    ctx.drawImage(atlas, tx, ty, 16, 16, 4, 2, 24, 28);
+    const tx = (def.tiles.side % ATLAS_COLS) * RENDER_TILE_SIZE;
+    const ty = Math.floor(def.tiles.side / ATLAS_COLS) * RENDER_TILE_SIZE;
+    ctx.drawImage(atlas, tx, ty, RENDER_TILE_SIZE, RENDER_TILE_SIZE, 4, 2, 24, 28);
     return canvas.toDataURL();
   }
 
@@ -787,9 +1241,9 @@ function drawBlockIsoIcon(blockType: BlockType): string {
   }
 
   const drawTile = (tileIdx: number, dx: number, dy: number, dw: number, dh: number, shade?: string) => {
-    const sx = (tileIdx % ATLAS_COLS) * TILE_SIZE;
-    const sy = Math.floor(tileIdx / ATLAS_COLS) * TILE_SIZE;
-    ctx.drawImage(atlas, sx, sy, TILE_SIZE, TILE_SIZE, dx, dy, dw, dh);
+    const sx = (tileIdx % ATLAS_COLS) * RENDER_TILE_SIZE;
+    const sy = Math.floor(tileIdx / ATLAS_COLS) * RENDER_TILE_SIZE;
+    ctx.drawImage(atlas, sx, sy, RENDER_TILE_SIZE, RENDER_TILE_SIZE, dx, dy, dw, dh);
     if (shade) {
       ctx.fillStyle = shade;
       ctx.fillRect(dx, dy, dw, dh);
@@ -997,6 +1451,40 @@ function drawPixelItemIcon(item: string): string {
     px(3, 4, main, 10, 8);
     px(5, 5, '#0f172a', 6, 6);
     px(7, 5, accent, 2, 5);
+  } else if (item === 'glass_bottle' || item === 'water_bottle') {
+    px(6, 1, '#92400e', 4, 2);
+    px(5, 3, '#cbd5e1', 6, 2);
+    px(3, 5, '#e2e8f0', 10, 9);
+    px(4, 6, item === 'water_bottle' ? '#38bdf8' : '#0f172a', 8, 7);
+    px(5, 7, item === 'water_bottle' ? '#bae6fd' : '#64748b', 2, 4);
+  } else if (item === 'banner') {
+    px(7, 1, '#7c5328', 2, 14);
+    px(3, 2, main, 10, 10);
+    px(4, 3, accent, 8, 2);
+    px(4, 7, accent, 8, 2);
+  } else if (item === 'world_map') {
+    px(2, 2, '#fef3c7', 12, 12);
+    px(3, 3, '#65a30d', 6, 6);
+    px(8, 5, '#0ea5e9', 5, 7);
+    px(4, 10, '#ca8a04', 4, 3);
+  } else if (item === 'enchanted_book') {
+    px(3, 2, '#581c87', 10, 12);
+    px(4, 3, '#7c3aed', 8, 10);
+    px(11, 3, '#fef3c7', 2, 10);
+    px(5, 7, '#f5d0fe', 5, 2);
+    px(7, 5, '#f5d0fe', 1, 6);
+  } else if (item === 'smithing_template') {
+    px(3, 2, '#334155', 10, 12);
+    px(5, 4, main, 6, 8);
+    px(6, 5, accent, 4, 6);
+  } else if (item === 'blaze_catalyst') {
+    px(6, 2, '#fde047', 4, 4);
+    px(4, 5, main, 8, 7);
+    px(5, 11, '#ef4444', 6, 3);
+  } else if (item === 'bone_meal') {
+    px(4, 5, '#e2e8f0', 8, 8);
+    px(5, 4, '#ffffff', 6, 4);
+    px(3, 9, '#cbd5e1', 10, 4);
   } else {
     // Crisp gem/dust/resource silhouette
     px(4, 4, main, 8, 8);

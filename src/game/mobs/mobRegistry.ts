@@ -358,7 +358,8 @@ export function getAdaptiveMobCap(quality: GraphicsQuality): {
   hostile: number;
 } {
   if (quality === 'low') return { total: 16, passive: 9, hostile: 7 };
-  if (quality === 'high') return { total: 36, passive: 20, hostile: 16 };
+  if (quality === 'ultra') return { total: 38, passive: 22, hostile: 16 };
+  if (quality === 'high') return { total: 32, passive: 18, hostile: 14 };
   return { total: 24, passive: 14, hostile: 10 };
 }
 

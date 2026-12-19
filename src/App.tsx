@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AddonModal } from './components/AddonModal';
 import { CreditsScreen } from './components/CreditsScreen';
 import { GameHud } from './components/GameHud';
 import { InventoryModal } from './components/InventoryModal';
 import { DeathScreen, ExitScreen, MainMenu, PauseMenu } from './components/Menus';
 import { MobileControls, RotateLandscapeBanner } from './components/MobileControls';
 import { SettingsModal } from './components/SettingsModal';
+import { StationModal } from './components/StationModal';
+import { TexturePackModal } from './components/TexturePackModal';
 import { ChestModal, FurnaceModal } from './components/WorkstationModals';
+import { AddonRecord, loadAllAddons } from './game/addons';
 import { BlockverseEngine } from './game/engine';
 import {
   createEmptyEquipment,
@@ -14,6 +18,12 @@ import {
   loadSettings,
   saveSettings,
 } from './game/storage';
+import {
+  DEFAULT_PACK_ID,
+  getAllTexturePacks,
+  getDefaultTexturePack,
+  TexturePackRecord,
+} from './game/texturePacks';
 import { GameMode, GameScreen, GameSettings, HudSnapshot, WorldSaveData } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -58,6 +68,10 @@ const INITIAL_HUD: HudSnapshot = {
   activeChestSlots: null,
   activeFurnacePos: null,
   activeFurnace: null,
+  activeStationPos: null,
+  activeStationType: null,
+  activeStation: null,
+  activeBookshelfCount: 0,
   deathCause: null,
   deathMessage: null,
   fps: 60,
@@ -73,6 +87,12 @@ export default function App() {
   const [screen, setScreen] = useState<GameScreen>('menu');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [showSettings, setShowSettings] = useState(false);
+  const [showTexturePacks, setShowTexturePacks] = useState(false);
+  const [showAddons, setShowAddons] = useState(false);
+  const [texturePacks, setTexturePacks] = useState<TexturePackRecord[]>(() => [
+    getDefaultTexturePack(),
+  ]);
+  const [addons, setAddons] = useState<AddonRecord[]>([]);
   const [showCredits, setShowCredits] = useState(false);
   const [menuSceneReady, setMenuSceneReady] = useState(false);
   const [damageFlash, setDamageFlash] = useState(false);
@@ -185,6 +205,33 @@ export default function App() {
     };
   }, []);
 
+  // Hydrate offline IndexedDB texture packs & add-ons for the manager UIs
+  useEffect(() => {
+    void getAllTexturePacks().then((loaded) => {
+      setTexturePacks(loaded);
+    });
+    void loadAllAddons().then((loaded) => {
+      setAddons(loaded);
+    });
+  }, []);
+
+  const handleActivateTexturePack = useCallback(
+    async (pack: TexturePackRecord) => {
+      await engineRef.current?.applyTexturePack(pack, true);
+      setSettings((prev) => {
+        const next = { ...prev, activeTexturePackId: pack.id };
+        saveSettings(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleAddonsChanged = useCallback((next: AddonRecord[]) => {
+    setAddons(next);
+    engineRef.current?.applyAddonsList(next, true);
+  }, []);
+
   const handleSettingsChange = (next: GameSettings) => {
     setSettings(next);
     saveSettings(next);
@@ -232,6 +279,12 @@ export default function App() {
     setSavedWorld(loadSavedWorld());
     engineRef.current?.setScreen('menu');
   };
+
+  const sampleMapPixels = useCallback(
+    (centerX: number, centerZ: number, scale: number, size: number) =>
+      engineRef.current?.sampleMapPixels(centerX, centerZ, scale, size) ?? [],
+    []
+  );
 
   // Show rotate-device banner ONLY when automatic orientation locking genuinely fails in portrait
   const showRotateNotice =
@@ -374,6 +427,42 @@ export default function App() {
         />
       )}
 
+      {/* Unified Utility & Crafting Stations Modal */}
+      {screen === 'station' && hud.activeStationType && (
+        <StationModal
+          stationType={hud.activeStationType}
+          station={hud.activeStation}
+          inventory={hud.inventory}
+          gameMode={hud.gameMode}
+          playerLevel={hud.level}
+          bookshelfCount={hud.activeBookshelfCount}
+          playerPos={hud.position}
+          sampleMapPixels={sampleMapPixels}
+          onPlaceFromPlayer={(idx, key, split) =>
+            engineRef.current?.stationPlaceFromPlayer(idx, key, split)
+          }
+          onTakeToPlayer={(key) => engineRef.current?.stationTakeToPlayer(key)}
+          onSwapInternal={(fromKey, toKey) =>
+            engineRef.current?.stationSwapInternal(fromKey, toKey)
+          }
+          onSelectStonecutter={(idx, recipeId) =>
+            engineRef.current?.selectStonecutterRecipe(idx, recipeId)
+          }
+          onConfirmSmithing={(t, b, m) => engineRef.current?.confirmSmithing(t, b, m)}
+          onToggleCrafterLock={(idx) => engineRef.current?.toggleCrafterLock(idx)}
+          onTriggerCrafter={() => engineRef.current?.triggerCrafter()}
+          onConfirmAnvil={(rename) => engineRef.current?.confirmAnvil(rename)}
+          onConfirmGrindstone={() => engineRef.current?.confirmGrindstone()}
+          onConfirmEnchant={(offerIdx) => engineRef.current?.confirmEnchant(offerIdx)}
+          onConfirmLoom={(pattern, color) => engineRef.current?.confirmLoom(pattern, color)}
+          onCartographyAction={(action) => engineRef.current?.cartographyAction(action)}
+          onComposterAdd={(idx) => engineRef.current?.composterAddItem(idx)}
+          onComposterCollect={() => engineRef.current?.composterCollect()}
+          onCauldronAction={(action) => engineRef.current?.cauldronAction(action)}
+          onClose={handleResume}
+        />
+      )}
+
       {/* Pause Menu (stays in fullscreen and landscape) */}
       {screen === 'paused' && (
         <PauseMenu
@@ -409,12 +498,48 @@ export default function App() {
           settings={settings}
           gameMode={hud.gameMode}
           canSwitchGameMode={screen !== 'menu' && screen !== 'exited' || Boolean(savedWorld)}
+          resolvedQuality={hud.resolvedQuality}
+          graphicsSummary={hud.graphicsSummary}
+          currentFps={hud.fps}
+          activePackName={
+            texturePacks.find((p) => p.id === (settings.activeTexturePackId || DEFAULT_PACK_ID))
+              ?.name ?? 'BLOCKVERSE Default'
+          }
+          activeAddonCount={addons.filter((a) => a.enabled).length}
           onChangeGameMode={handleChangeGameMode}
           onChange={handleSettingsChange}
           onRequestGyroPermission={() =>
             engineRef.current?.requestGyroPermission() ?? Promise.resolve(false)
           }
+          onOpenTexturePacks={() => {
+            setShowSettings(false);
+            setShowTexturePacks(true);
+          }}
+          onOpenAddons={() => {
+            setShowSettings(false);
+            setShowAddons(true);
+          }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {/* Offline Texture Pack Manager Modal */}
+      {showTexturePacks && (
+        <TexturePackModal
+          packs={texturePacks}
+          activePackId={settings.activeTexturePackId || DEFAULT_PACK_ID}
+          onPacksChanged={setTexturePacks}
+          onActivatePack={handleActivateTexturePack}
+          onClose={() => setShowTexturePacks(false)}
+        />
+      )}
+
+      {/* Offline Add-on Manager Modal */}
+      {showAddons && (
+        <AddonModal
+          addons={addons}
+          onAddonsChanged={handleAddonsChanged}
+          onClose={() => setShowAddons(false)}
         />
       )}
     </div>

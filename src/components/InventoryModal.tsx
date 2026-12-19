@@ -2,16 +2,26 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  Blocks,
+  Cog,
   Compass,
+  Gem,
+  Grid2x2,
   Hammer,
+  Lamp,
   Package,
+  PawPrint,
+  Pickaxe,
   RotateCcw,
   Scissors,
   Search,
   Shield,
   Sparkles,
+  Swords,
   Trash2,
+  Trees,
   Utensils,
+  Wand2,
   X,
 } from 'lucide-react';
 import { ALL_ITEMS, getItemDef, ITEM_CATEGORY_META } from '../game/blocks';
@@ -81,6 +91,39 @@ const RECIPE_FILTERS: Array<ShapedRecipe['category'] | 'All' | 'Craftable'> = [
   'Special',
 ];
 
+const CATEGORY_ICON_MAP: Record<ItemCategory | 'all', React.FC<{ className?: string }>> = {
+  all: Grid2x2,
+  building: Blocks,
+  plants: Trees,
+  minerals: Gem,
+  tools: Pickaxe,
+  weapons: Swords,
+  armour: Shield,
+  food: Utensils,
+  machinery: Cog,
+  transport: Compass,
+  magic: Wand2,
+  creature: PawPrint,
+  decoration: Lamp,
+  special: Sparkles,
+};
+
+const SHORT_CATEGORY_LABEL: Record<ItemCategory, string> = {
+  building: 'Building',
+  plants: 'Plants',
+  minerals: 'Minerals',
+  tools: 'Tools',
+  weapons: 'Weapons',
+  armour: 'Armour',
+  food: 'Food',
+  machinery: 'Machines',
+  transport: 'Travel',
+  magic: 'Potions',
+  creature: 'Mobs',
+  decoration: 'Decor',
+  special: 'Special',
+};
+
 function isSameAddr(a: SlotAddress, b: SlotAddress): boolean {
   if (a.kind !== b.kind) return false;
   if ('index' in a && 'index' in b) return a.index === b.index;
@@ -145,6 +188,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   // Creative catalogue filters
   const [creativeCategory, setCreativeCategory] = useState<ItemCategory | 'all'>('all');
   const [creativeQuery, setCreativeQuery] = useState('');
+  const [lastCreativePicked, setLastCreativePicked] = useState<ItemId | null>(null);
 
   // Return any items left in the crafting grid when closing or unmounting
   const flushGridToPlayer = () => {
@@ -188,7 +232,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       if (recipeCategory === 'Craftable' && !canCraftShapedRecipe(combinedForCheck, r)) {
         return false;
       }
-      if (recipeCategory !== 'All' && recipeCategory !== 'Craftable' && r.category !== recipeCategory) {
+      if (
+        recipeCategory !== 'All' &&
+        recipeCategory !== 'Craftable' &&
+        r.category !== recipeCategory
+      ) {
         return false;
       }
       if (q && !r.name.toLowerCase().includes(q)) return false;
@@ -211,7 +259,16 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     });
   }, [creativeCategory, creativeQuery]);
 
-  // Helper to read slot currently inspected in footer
+  // Active category counts for sidebar display
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: ALL_ITEMS.length };
+    for (const item of ALL_ITEMS) {
+      counts[item.category] = (counts[item.category] ?? 0) + 1;
+    }
+    return counts;
+  }, []);
+
+  // Helper to read slot currently inspected in bottom dock
   const inspectedSlot: InventorySlot | null = useMemo(() => {
     if (!selected) return inventory[selectedHotbar] ?? null;
     if (selected.kind === 'grid') return grid[selected.index] ?? null;
@@ -220,7 +277,12 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     return null;
   }, [selected, inventory, equipment, grid, selectedHotbar]);
 
-  const inspectedDef = getItemDef(inspectedSlot?.item ?? null);
+  const inspectedDef = useMemo(() => {
+    if (effectiveViewMode === 'creative' && !selected && lastCreativePicked !== null) {
+      return getItemDef(lastCreativePicked);
+    }
+    return getItemDef(inspectedSlot?.item ?? null);
+  }, [effectiveViewMode, selected, lastCreativePicked, inspectedSlot]);
 
   // Move one item from player inventory into a crafting grid cell
   const placeOneInGridCell = (item: ItemId, cellIndex: number) => {
@@ -228,7 +290,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     const def = getItemDef(item);
     const maxStack = def?.maxStack ?? 64;
 
-    // If cell holds a different item, return it first
     if (existing.item !== null && existing.item !== item) {
       onReturnSlot({ ...existing });
       const taken = onTakeOneItem(item);
@@ -268,6 +329,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
           : null;
       if (slot && slot.item !== null) {
         setSelected({ kind: 'addr', addr });
+        setLastCreativePicked(null);
       }
       return;
     }
@@ -282,7 +344,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       return;
     }
 
-    // Moving from crafting grid back to player inventory
     if (selected.kind === 'grid') {
       const cell = grid[selected.index];
       if (cell.item !== null && cell.count > 0) {
@@ -303,7 +364,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       const src = inventory[selected.addr.index];
       if (src && src.item !== null && src.count > 0) {
         placeOneInGridCell(src.item, cellIdx);
-        // Keep selection active if player still has more of the same item to paint across the grid!
         if (src.count <= 1) setSelected(null);
         return;
       }
@@ -311,7 +371,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
     if (selected?.kind === 'grid') {
       if (selected.index === cellIdx) {
-        // Clicking the same grid cell again returns it to player inventory
         const cell = grid[cellIdx];
         if (cell.item !== null) {
           onReturnSlot({ ...cell });
@@ -325,7 +384,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         return;
       }
 
-      // Swap two crafting grid cells
       setGrid((prev) => {
         const next = prev.map((s) => ({ ...s }));
         const tmp = next[selected.index];
@@ -337,7 +395,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
       return;
     }
 
-    // Nothing selected: select filled grid cell (or return on double click)
     if (grid[cellIdx].item !== null) {
       setSelected({ kind: 'grid', index: cellIdx });
     }
@@ -404,7 +461,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     }
   };
 
-  // Execute craft from the current grid
   const handleCraftOutput = () => {
     if (!matchedRecipe) return;
     const nextGrid = grid.map((s) => {
@@ -421,14 +477,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     );
   };
 
-  // One-click Recipe Book Fill Grid!
   const handleFillRecipe = (recipe: ShapedRecipe) => {
-    // First return anything currently on the grid so player has all items available
     flushGridToPlayer();
 
     const nextGrid = Array.from({ length: gridLen }, () => emptySlot());
-    let missingAny = false;
-
     for (let r = 0; r < recipe.pattern.length; r++) {
       const row = recipe.pattern[r];
       for (let c = 0; c < row.length; c++) {
@@ -439,8 +491,6 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         const taken = onTakeOneItem(neededItem);
         if (taken) {
           nextGrid[r * gridSize + c] = taken;
-        } else {
-          missingAny = true;
         }
       }
     }
@@ -448,10 +498,12 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     gridRef.current = nextGrid;
     setGrid(nextGrid);
     setSelected(null);
+  };
 
-    if (missingAny) {
-      // Partial fill stayed on grid so player can see what's missing or clear it
-    }
+  const handlePickCreativeItem = (itemId: ItemId, count: number) => {
+    setLastCreativePicked(itemId);
+    setSelected(null);
+    onGiveCreativeItem(itemId, count);
   };
 
   const selectedPlayerIdx =
@@ -461,480 +513,529 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const selectedPlayerSlot = inventory[selectedPlayerIdx];
   const selectedPlayerDef = getItemDef(selectedPlayerSlot?.item ?? null);
 
+  const activeCategoryLabel =
+    creativeCategory === 'all'
+      ? 'All Items'
+      : ITEM_CATEGORY_META.find((c) => c.id === creativeCategory)?.label ?? 'Items';
+
+  const hotbarItemIds = useMemo(() => {
+    const set = new Set<string>();
+    for (let i = 0; i < 9; i++) {
+      const s = inventory[i];
+      if (s && s.item !== null && s.count > 0) set.add(String(s.item));
+    }
+    return set;
+  }, [inventory]);
+
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-2 sm:p-4">
-      <div className="w-full max-w-5xl max-h-[94vh] bg-[#111822] border border-white/15 rounded-lg flex flex-col overflow-hidden">
-        {/* Top Modal Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10">
-          <div className="flex items-center gap-2.5">
-            {mode === 'crafting_table' ? (
-              <Hammer className="w-4 h-4 text-emerald-400" />
-            ) : (
-              <Package className="w-4 h-4 text-emerald-400" />
-            )}
-            <h2 className="font-display text-sm sm:text-base font-bold text-white tracking-wide whitespace-nowrap">
-              {mode === 'crafting_table'
-                ? 'Crafting Table (3×3)'
-                : creativeAllowed
-                ? 'Creative Inventory'
-                : 'Inventory & Crafting'}
-            </h2>
+    <div
+      className="fixed inset-0 z-40 w-[100dvw] h-[100dvh] bg-[#0e1318]/98 flex flex-col overflow-hidden select-none"
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)',
+        paddingLeft: 'env(safe-area-inset-left)',
+        paddingRight: 'env(safe-area-inset-right)',
+      }}
+    >
+      {/* Compact Single-Row Top Bar (Bedrock-style full width) */}
+      <header className="shrink-0 min-h-[42px] px-2.5 sm:px-4 py-1.5 bg-[#121a24] border-b border-white/10 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
+          {mode === 'crafting_table' ? (
+            <Hammer className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : creativeAllowed && effectiveViewMode === 'creative' ? (
+            <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+          ) : (
+            <Package className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <h2 className="font-display text-sm sm:text-base font-bold text-white tracking-wide whitespace-nowrap truncate">
+            {mode === 'crafting_table'
+              ? 'Crafting Table'
+              : creativeAllowed && effectiveViewMode === 'creative'
+              ? 'Creative Inventory'
+              : 'Inventory'}
+          </h2>
 
-            {/* Creative Mode Tab Switch (Strictly hidden in Survival Mode) */}
-            {creativeAllowed && (
-              <div className="flex items-center bg-[#0c121a] border border-white/12 rounded p-0.5 ml-1">
-                <button
-                  type="button"
-                  onClick={() => setViewMode('creative')}
-                  className={`px-2.5 py-1 rounded-xs text-[11px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
-                    effectiveViewMode === 'creative'
-                      ? 'bg-amber-400 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>All Items</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('survival')}
-                  className={`px-2.5 py-1 rounded-xs text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                    effectiveViewMode === 'survival'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  Backpack & Craft
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {effectiveViewMode === 'survival' && (
+          {/* Creative Mode Tab Switch (Strictly hidden in Survival Mode) */}
+          {creativeAllowed && (
+            <div className="flex items-center bg-[#0b1017] border border-white/12 rounded p-0.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setSplitMode((v) => !v)}
-                className={`h-8 px-2.5 rounded text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  splitMode
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'bg-[#1a2433] text-slate-300 hover:bg-[#243247]'
+                onClick={() => setViewMode('creative')}
+                className={`px-2 sm:px-2.5 py-1 rounded-xs text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveViewMode === 'creative'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
                 }`}
-                title="Toggle split-half mode when moving stacks"
               >
-                <Scissors className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Split Half</span>
+                Catalogue
               </button>
-            )}
-            <button
-              type="button"
-              onClick={handleClose}
-              className="h-8 px-3 rounded bg-white/10 hover:bg-white/18 text-slate-100 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-              <span>Close</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setViewMode('survival')}
+                className={`px-2 sm:px-2.5 py-1 rounded-xs text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  effectiveViewMode === 'survival'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Backpack
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Main Modal Body */}
-        {effectiveViewMode === 'survival' ? (
-          <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-y-auto touch-pan-y lg:overflow-hidden">
-            {/* Left/Center: Equipment + Crafting Grid + 36-Slot Inventory */}
-            <div className="lg:col-span-7 p-3.5 sm:p-4 flex flex-col gap-3.5 border-b lg:border-b-0 lg:border-r border-white/10 lg:overflow-y-auto lg:touch-pan-y">
-              {/* Top Row: Equipment Slots + Interactive 2x2 or 3x3 Crafting Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-[#0d131b] border border-white/10 rounded-md p-3">
-                {/* Equipment Column */}
-                <div className="sm:col-span-5 flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Equipment
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono-num text-sky-300">
-                      <Shield className="w-3 h-3" />
-                      DEF {armorDefense}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-5 sm:grid-cols-3 gap-1.5">
-                    {ARMOR_SLOTS.map((a) => {
-                      const addr: SlotAddress = { kind: 'equipment', slot: a.key };
-                      const isSel = selected?.kind === 'addr' && isSameAddr(selected.addr, addr);
-                      return (
-                        <SlotCell
-                          key={a.key}
-                          slot={equipment[a.key]}
-                          label={a.label}
-                          sizeClass="w-full aspect-square"
-                          selected={isSel}
-                          onClick={() => handleAddrClick(addr)}
-                          onDoubleClick={() => onQuickTransfer(addr)}
-                          onDragStart={(e) => handleDragStartAddr(e, addr)}
-                          onDrop={(e) => handleDropOnAddr(e, addr)}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Crafting Grid + Output */}
-                <div className="sm:col-span-7 flex flex-col gap-2 sm:border-l sm:border-white/10 sm:pl-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
-                      {gridSize}×{gridSize} Crafting Grid
-                    </span>
-                    {grid.some((s) => s.item !== null) && (
-                      <button
-                        type="button"
-                        onClick={flushGridToPlayer}
-                        className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>Clear</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-center sm:justify-start gap-3">
-                    <div
-                      className={`grid gap-1.5 ${
-                        gridSize === 3 ? 'grid-cols-3' : 'grid-cols-2'
-                      }`}
-                    >
-                      {grid.map((cell, idx) => (
-                        <SlotCell
-                          key={idx}
-                          slot={cell}
-                          sizeClass={gridSize === 3 ? 'w-10 h-10 sm:w-11 sm:h-11' : 'w-12 h-12'}
-                          selected={selected?.kind === 'grid' && selected.index === idx}
-                          onClick={() => handleGridCellClick(idx)}
-                          onDoubleClick={() => handleGridCellReturn(idx)}
-                          onDragStart={(e) => handleDragStartGrid(e, idx)}
-                          onDrop={(e) => handleDropOnGrid(e, idx)}
-                        />
-                      ))}
-                    </div>
-
-                    <ArrowRight className="w-5 h-5 text-slate-500 shrink-0" />
-
-                    {/* Craft Result Button */}
-                    <div className="flex flex-col items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={!matchedRecipe}
-                        onClick={handleCraftOutput}
-                        className={`relative w-14 h-14 rounded-sm flex items-center justify-center border-2 transition-colors ${
-                          matchedRecipe
-                            ? 'bg-emerald-500/20 border-emerald-400 hover:bg-emerald-500/30 cursor-pointer'
-                            : 'bg-[#141c27] border-white/10 cursor-not-allowed'
-                        }`}
-                        title={
-                          matchedRecipe
-                            ? `Click to craft ${matchedRecipe.output.count}x ${matchedRecipe.name}`
-                            : 'Place matching recipe pattern in grid'
-                        }
-                      >
-                        {matchedRecipe ? (
-                          <>
-                            <img
-                              src={getItemIconUrl(matchedRecipe.output.item) ?? ''}
-                              alt={matchedRecipe.name}
-                              className="w-9 h-9 pixelated"
-                            />
-                            {matchedRecipe.output.count > 1 && (
-                              <span className="absolute bottom-0.5 right-1 font-mono-num text-[11px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
-                                {matchedRecipe.output.count}
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <Hammer className="w-5 h-5 text-slate-600" />
-                        )}
-                      </button>
-                      <span className="text-[10px] font-semibold text-emerald-300 max-w-[84px] truncate text-center">
-                        {matchedRecipe ? 'Click to Craft' : 'Output'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 27-Slot Backpack + 9-Slot Hotbar */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Backpack & Hotbar
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Drag or tap-move · Double-click equips armour
-                  </span>
-                </div>
-
-                {/* 27 Backpack slots */}
-                <div className="grid grid-cols-9 gap-1.5">
-                  {inventory.slice(9, 36).map((slot, idx) => {
-                    const realIdx = idx + 9;
-                    const addr: SlotAddress = { kind: 'player', index: realIdx };
-                    const isSel = selected?.kind === 'addr' && isSameAddr(selected.addr, addr);
-                    return (
-                      <SlotCell
-                        key={realIdx}
-                        slot={slot}
-                        sizeClass="w-full aspect-square"
-                        selected={isSel}
-                        onClick={() => handleAddrClick(addr)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          handleAddrClick(addr, true);
-                        }}
-                        onDoubleClick={() => onQuickTransfer(addr)}
-                        onDragStart={(e) => handleDragStartAddr(e, addr)}
-                        onDrop={(e) => handleDropOnAddr(e, addr)}
-                      />
-                    );
-                  })}
-                </div>
-
-                {/* 9 Hotbar slots */}
-                <div className="pt-1.5 border-t border-white/10 grid grid-cols-9 gap-1.5">
-                  {inventory.slice(0, 9).map((slot, idx) => {
-                    const addr: SlotAddress = { kind: 'player', index: idx };
-                    const isSel = selected?.kind === 'addr' && isSameAddr(selected.addr, addr);
-                    return (
-                      <SlotCell
-                        key={idx}
-                        slot={slot}
-                        highlight={idx === selectedHotbar}
-                        sizeClass="w-full aspect-square"
-                        selected={isSel}
-                        onClick={() => handleAddrClick(addr)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          handleAddrClick(addr, true);
-                        }}
-                        onDoubleClick={() => onQuickTransfer(addr)}
-                        onDragStart={(e) => handleDragStartAddr(e, addr)}
-                        onDrop={(e) => handleDropOnAddr(e, addr)}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Right Panel: Searchable Recipe Book with One-Click Fill Grid */}
-            <div className="lg:col-span-5 p-3.5 sm:p-4 flex flex-col min-h-[280px] lg:min-h-0 lg:overflow-hidden">
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <div className="flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4 text-emerald-400" />
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-                    Recipe Book
-                  </span>
-                </div>
-                <span className="text-[11px] text-slate-400">
-                  {mode === 'crafting_table' ? '2×2 & 3×3 Recipes' : '2×2 Hand Recipes'}
-                </span>
-              </div>
-
-              {/* Search Input */}
-              <div className="relative mb-2">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={recipeQuery}
-                  onChange={(e) => setRecipeQuery(e.target.value)}
-                  placeholder="Search recipes..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded bg-[#0c121a] border border-white/12 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                />
-              </div>
-
-              {/* Category Filter Strip */}
-              <div className="flex items-center gap-1 overflow-x-auto touch-pan-x pb-2 mb-2">
-                {RECIPE_FILTERS.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setRecipeCategory(cat)}
-                    className={`px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      recipeCategory === cat
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-[#182230] text-slate-300 hover:bg-[#223044]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
-              </div>
-
-              {/* Recipe List */}
-              <div className="flex-1 overflow-y-auto touch-pan-y space-y-1.5 pr-1">
-                {filteredRecipes.map((recipe) => {
-                  const craftable = canCraftShapedRecipe(combinedForCheck, recipe);
-                  const ingredients = getRecipeIngredients(recipe);
-                  const outIcon = getItemIconUrl(recipe.output.item);
-                  return (
-                    <div
-                      key={recipe.id}
-                      className={`p-2 rounded border flex items-center justify-between gap-2 ${
-                        craftable
-                          ? 'bg-[#16202e] border-emerald-400/35'
-                          : 'bg-[#121a24] border-white/8 opacity-80'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-sm bg-[#0c121a] border border-white/10 flex items-center justify-center shrink-0 relative">
-                          {outIcon && <img src={outIcon} alt="" className="w-7 h-7 pixelated" />}
-                          {recipe.output.count > 1 && (
-                            <span className="absolute bottom-0 right-0.5 font-mono-num text-[10px] font-bold text-white">
-                              {recipe.output.count}
-                            </span>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">
-                            {recipe.name}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                            {ingredients.map((ing, i) => {
-                              const have = countItemInInventory(combinedForCheck, ing.item);
-                              const ingDef = getItemDef(ing.item);
-                              return (
-                                <span
-                                  key={i}
-                                  className={`text-[10px] font-mono-num ${
-                                    have >= ing.count ? 'text-emerald-300' : 'text-rose-300'
-                                  }`}
-                                >
-                                  {ing.count}× {ingDef?.name ?? String(ing.item)}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={!craftable}
-                        onClick={() => handleFillRecipe(recipe)}
-                        className={`px-2.5 py-1.5 rounded text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
-                          craftable
-                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
-                            : 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                        }`}
-                      >
-                        Fill Grid
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {filteredRecipes.length === 0 && (
-                  <div className="text-center text-xs text-slate-500 py-8">
-                    No matching recipes for a {gridSize}×{gridSize} grid.
-                    {gridSize === 2 && (
-                      <div className="mt-1 text-slate-400">
-                        Place and open a Crafting Table for 3×3 tools, armour, and machinery.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        ) : (
-          /* CREATIVE CATALOGUE VIEW (All 13 Categories, Searchable, Functional Items) */
-          <div className="flex-1 flex flex-col min-h-0 overflow-hidden p-3.5 sm:p-4 gap-3">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={creativeQuery}
-                  onChange={(e) => setCreativeQuery(e.target.value)}
-                  placeholder="Search all 13 categories (blocks, crystal gear, potions, spawn eggs, glider...)"
-                  className="w-full pl-9 pr-3 py-2 rounded bg-[#0c121a] border border-white/15 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-                />
-              </div>
-              <span className="text-[11px] text-amber-300/90 whitespace-nowrap self-center">
-                Tap any item to add directly to your inventory
-              </span>
-            </div>
-
-            {/* 13 Category Tabs */}
-            <div className="flex items-center gap-1 overflow-x-auto touch-pan-x pb-1 shrink-0">
+        {/* Inline Creative Search Bar (saves an entire row on Android landscape!) */}
+        {effectiveViewMode === 'creative' && (
+          <div className="relative flex-1 max-w-md min-w-[110px]">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={creativeQuery}
+              onChange={(e) => setCreativeQuery(e.target.value)}
+              placeholder="Search items..."
+              className="w-full h-8 pl-8 pr-7 rounded bg-[#0a0f16] border border-white/14 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
+            />
+            {creativeQuery && (
               <button
                 type="button"
-                onClick={() => setCreativeCategory('all')}
-                className={`px-2.5 py-1.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                  creativeCategory === 'all'
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'bg-[#182230] text-slate-300 hover:bg-[#233146]'
-                }`}
+                onClick={() => setCreativeQuery('')}
+                aria-label="Clear search"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white cursor-pointer"
               >
-                All ({ALL_ITEMS.length})
+                <X className="w-3.5 h-3.5" />
               </button>
-              {ITEM_CATEGORY_META.map((cat) => (
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {effectiveViewMode === 'survival' && (
+            <button
+              type="button"
+              onClick={() => setSplitMode((v) => !v)}
+              className={`h-8 px-2.5 rounded text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                splitMode
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-[#1a2433] text-slate-200 hover:bg-[#243247]'
+              }`}
+              title="Toggle split-half mode when moving stacks"
+            >
+              <Scissors className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Split Half</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close Inventory"
+            className="h-8 min-w-[36px] px-2.5 rounded bg-white/12 hover:bg-white/20 active:bg-white/28 text-white text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+            <span className="hidden sm:inline">Close</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Area — Maximizes usable space across full landscape screen */}
+      {effectiveViewMode === 'creative' ? (
+        <div className="flex-1 min-h-0 flex flex-col sm:flex-row overflow-hidden">
+          {/* Bedrock-Style Category Tabs Rail (horizontal strip on portrait, vertical sidebar on landscape) */}
+          <nav
+            aria-label="Item Categories"
+            className="shrink-0 bg-[#101720] border-b sm:border-b-0 sm:border-r border-white/10 flex flex-row sm:flex-col gap-0.5 p-1.5 overflow-x-auto sm:overflow-y-auto overscroll-contain touch-pan-x sm:touch-pan-y sm:w-[138px] md:w-[156px]"
+          >
+            {(() => {
+              const AllIcon = CATEGORY_ICON_MAP.all;
+              const active = creativeCategory === 'all';
+              return (
+                <button
+                  type="button"
+                  onClick={() => setCreativeCategory('all')}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:py-1.5 rounded text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'text-slate-300 hover:bg-[#1a2433] hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <AllIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">All</span>
+                  </span>
+                  <span
+                    className={`hidden sm:inline font-mono-num text-[10px] ${
+                      active ? 'text-slate-900/80' : 'text-slate-500'
+                    }`}
+                  >
+                    {categoryCounts.all}
+                  </span>
+                </button>
+              );
+            })()}
+            {ITEM_CATEGORY_META.map((cat) => {
+              const Icon = CATEGORY_ICON_MAP[cat.id] ?? Blocks;
+              const active = creativeCategory === cat.id;
+              return (
                 <button
                   key={cat.id}
                   type="button"
                   onClick={() => setCreativeCategory(cat.id)}
-                  className={`px-2.5 py-1.5 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                    creativeCategory === cat.id
+                  className={`flex items-center justify-between gap-2 px-2.5 py-2 sm:py-1.5 rounded text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    active
                       ? 'bg-amber-400 text-slate-950'
-                      : 'bg-[#182230] text-slate-300 hover:bg-[#233146]'
+                      : 'text-slate-300 hover:bg-[#1a2433] hover:text-white'
                   }`}
                 >
-                  {cat.label}
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{SHORT_CATEGORY_LABEL[cat.id]}</span>
+                  </span>
+                  <span
+                    className={`hidden sm:inline font-mono-num text-[10px] ${
+                      active ? 'text-slate-900/80' : 'text-slate-500'
+                    }`}
+                  >
+                    {categoryCounts[cat.id] ?? 0}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Full-Height Scrollable Square Item Grid */}
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#0e1318]">
+            <div className="shrink-0 px-3 py-1 border-b border-white/6 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="flex items-center gap-1.5 min-w-0 whitespace-nowrap truncate">
+                <span className="font-semibold text-slate-200">{activeCategoryLabel}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono-num">{filteredCreativeItems.length} items</span>
+              </div>
+              <span className="hidden sm:inline whitespace-nowrap shrink-0 text-slate-400">
+                Tap an item to place it in your hotbar
+              </span>
+            </div>
+
+            {filteredCreativeItems.length > 0 ? (
+              <div
+                className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2 sm:p-2.5 grid content-start gap-1.5"
+                style={{
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(clamp(50px, 7.2vw, 66px), 1fr))',
+                }}
+              >
+                {filteredCreativeItems.map((item) => {
+                  const iconUrl = getItemIconUrl(item.id);
+                  const giveCount = getCreativeStackCount(item.maxStack, Boolean(item.isBlock));
+                  const isActive = lastCreativePicked === item.id;
+                  const inHotbar = hotbarItemIds.has(String(item.id));
+                  return (
+                    <button
+                      key={String(item.id)}
+                      type="button"
+                      onClick={() => handlePickCreativeItem(item.id, giveCount)}
+                      title={`${item.name} — ${item.description}`}
+                      aria-label={`${item.name} (add ${giveCount})`}
+                      className={`group relative aspect-square w-full rounded-sm flex items-center justify-center transition-colors cursor-pointer select-none ${
+                        isActive
+                          ? 'bg-amber-400/22 border-2 border-amber-400'
+                          : inHotbar
+                          ? `bg-[#1b2738] border ${rarityBorderClass(item.rarity)} ring-1 ring-inset ring-emerald-400/40 hover:bg-[#233246]`
+                          : `bg-[#151e2b] border ${rarityBorderClass(item.rarity)} hover:bg-[#1f2d40] hover:border-white/40`
+                      }`}
+                    >
+                      {iconUrl && (
+                        <img
+                          src={iconUrl}
+                          alt={item.name}
+                          className="w-[70%] h-[70%] object-contain pixelated pointer-events-none"
+                        />
+                      )}
+                      {giveCount > 1 && (
+                        <span className="absolute bottom-0.5 right-1 font-mono-num text-[10px] font-bold text-white/90 leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
+                          {giveCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 p-6 text-center">
+                <p className="text-sm text-slate-300">No items match "{creativeQuery}".</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreativeQuery('');
+                    setCreativeCategory('all');
+                  }}
+                  className="px-3 py-1.5 rounded bg-[#1a2433] hover:bg-[#25344a] text-xs font-semibold text-amber-300 cursor-pointer"
+                >
+                  Show All Items
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* SURVIVAL / BACKPACK & CRAFTING — Bedrock 2-Column Landscape Split (activates at sm: / 640px!) */
+        <div className="flex-1 min-h-0 grid grid-cols-1 sm:grid-cols-12 overflow-y-auto sm:overflow-hidden overscroll-contain touch-pan-y">
+          {/* Left Panel (Bedrock order): Searchable Recipe Book */}
+          <div className="sm:col-span-5 min-h-[240px] sm:min-h-0 flex flex-col p-2.5 sm:p-3 bg-[#101720] border-b sm:border-b-0 sm:border-r border-white/10 sm:overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200 whitespace-nowrap">
+                <BookOpen className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Recipes</span>
+              </div>
+              <span className="text-[11px] text-slate-400 whitespace-nowrap">
+                {mode === 'crafting_table' ? '2×2 & 3×3' : '2×2 Hand'}
+              </span>
+            </div>
+
+            <div className="relative mb-1.5 shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={recipeQuery}
+                onChange={(e) => setRecipeQuery(e.target.value)}
+                placeholder="Search recipes..."
+                className="w-full h-8 pl-8 pr-3 rounded bg-[#0a0f16] border border-white/12 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+              />
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto overscroll-contain touch-pan-x pb-1.5 mb-1.5 shrink-0">
+              {RECIPE_FILTERS.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setRecipeCategory(cat)}
+                  className={`px-2 py-1 rounded text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+                    recipeCategory === cat
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-[#182230] text-slate-300 hover:bg-[#223044]'
+                  }`}
+                >
+                  {cat}
                 </button>
               ))}
             </div>
 
-            {/* Creative Item Grid */}
-            <div className="flex-1 overflow-y-auto touch-pan-y grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 pr-1">
-              {filteredCreativeItems.map((item) => {
-                const iconUrl = getItemIconUrl(item.id);
-                const giveCount = getCreativeStackCount(item.maxStack, Boolean(item.isBlock));
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y space-y-1 pr-0.5">
+              {filteredRecipes.map((recipe) => {
+                const craftable = canCraftShapedRecipe(combinedForCheck, recipe);
+                const ingredients = getRecipeIngredients(recipe);
+                const outIcon = getItemIconUrl(recipe.output.item);
                 return (
-                  <button
-                    key={String(item.id)}
-                    type="button"
-                    onClick={() => onGiveCreativeItem(item.id, giveCount)}
-                    className={`p-2 rounded bg-[#151e2b] hover:bg-[#1e2c3f] border ${rarityBorderClass(
-                      item.rarity
-                    )} flex items-center gap-2.5 text-left transition-colors cursor-pointer`}
+                  <div
+                    key={recipe.id}
+                    className={`p-1.5 rounded border flex items-center justify-between gap-2 ${
+                      craftable
+                        ? 'bg-[#16202e] border-emerald-400/35'
+                        : 'bg-[#121a24] border-white/8 opacity-80'
+                    }`}
                   >
-                    <div className="w-9 h-9 rounded-sm bg-[#0c121a] border border-white/10 flex items-center justify-center shrink-0">
-                      {iconUrl && <img src={iconUrl} alt="" className="w-7 h-7 pixelated" />}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className={`text-xs font-semibold truncate ${rarityTextClass(item.rarity)}`}>
-                        {item.name}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="w-8 h-8 rounded-sm bg-[#0c121a] border border-white/10 flex items-center justify-center shrink-0 relative">
+                        {outIcon && (
+                          <img src={outIcon} alt="" className="w-6 h-6 object-contain pixelated" />
+                        )}
+                        {recipe.output.count > 1 && (
+                          <span className="absolute bottom-0 right-0.5 font-mono-num text-[9px] font-bold text-white leading-none">
+                            {recipe.output.count}
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        ×{giveCount} · {item.description}
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white truncate">
+                          {recipe.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          {ingredients.map((ing, i) => {
+                            const have = countItemInInventory(combinedForCheck, ing.item);
+                            const ingDef = getItemDef(ing.item);
+                            return (
+                              <span
+                                key={i}
+                                className={`text-[10px] font-mono-num ${
+                                  have >= ing.count ? 'text-emerald-300' : 'text-rose-300'
+                                }`}
+                              >
+                                {ing.count}× {ingDef?.name ?? String(ing.item)}
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
-                  </button>
+
+                    <button
+                      type="button"
+                      disabled={!craftable}
+                      onClick={() => handleFillRecipe(recipe)}
+                      className={`px-2 py-1 rounded text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
+                        craftable
+                          ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                          : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                      }`}
+                    >
+                      Fill
+                    </button>
+                  </div>
                 );
               })}
+
+              {filteredRecipes.length === 0 && (
+                <div className="text-center text-xs text-slate-500 py-6">
+                  No matching recipes for a {gridSize}×{gridSize} grid.
+                  {gridSize === 2 && (
+                    <div className="mt-1 text-slate-400">
+                      Use a Crafting Table for 3×3 tools, armour, and machinery.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Panel: Equipment + Crafting Grid + 27-Slot Backpack */}
+          <div className="sm:col-span-7 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-2.5 sm:p-3 flex flex-col gap-2.5 bg-[#0e1318]">
+            {/* Equipment + Crafting Row */}
+            <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3 bg-[#121a24] border border-white/10 rounded p-2.5">
+              {/* Equipment Slots */}
+              <div className="flex flex-col gap-1.5 shrink-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-300">Equipment</span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono-num text-sky-300">
+                    <Shield className="w-3 h-3" />
+                    {armorDefense}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 sm:grid-cols-3 gap-1">
+                  {ARMOR_SLOTS.map((a) => {
+                    const addr: SlotAddress = { kind: 'equipment', slot: a.key };
+                    const isSel = selected?.kind === 'addr' && isSameAddr(selected.addr, addr);
+                    return (
+                      <SlotCell
+                        key={a.key}
+                        slot={equipment[a.key]}
+                        label={a.label}
+                        sizeClass="w-10 h-10 md:w-11 md:h-11"
+                        selected={isSel}
+                        onClick={() => handleAddrClick(addr)}
+                        onDoubleClick={() => onQuickTransfer(addr)}
+                        onDragStart={(e) => handleDragStartAddr(e, addr)}
+                        onDrop={(e) => handleDropOnAddr(e, addr)}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Crafting Grid + Output */}
+              <div className="flex flex-col gap-1.5 min-w-0 flex-1 sm:border-l sm:border-white/10 sm:pl-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-emerald-300 whitespace-nowrap">
+                    {gridSize}×{gridSize} Crafting
+                  </span>
+                  {grid.some((s) => s.item !== null) && (
+                    <button
+                      type="button"
+                      onClick={flushGridToPlayer}
+                      className="text-[11px] text-slate-400 hover:text-white flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Clear</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 sm:gap-3">
+                  <div
+                    className={`grid gap-1 ${gridSize === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}
+                  >
+                    {grid.map((cell, idx) => (
+                      <SlotCell
+                        key={idx}
+                        slot={cell}
+                        sizeClass={
+                          gridSize === 3
+                            ? 'w-9 h-9 md:w-11 md:h-11'
+                            : 'w-11 h-11 md:w-12 md:h-12'
+                        }
+                        selected={selected?.kind === 'grid' && selected.index === idx}
+                        onClick={() => handleGridCellClick(idx)}
+                        onDoubleClick={() => handleGridCellReturn(idx)}
+                        onDragStart={(e) => handleDragStartGrid(e, idx)}
+                        onDrop={(e) => handleDropOnGrid(e, idx)}
+                      />
+                    ))}
+                  </div>
+
+                  <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
+
+                  <div className="flex flex-col items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!matchedRecipe}
+                      onClick={handleCraftOutput}
+                      className={`relative w-12 h-12 md:w-14 md:h-14 rounded-sm flex items-center justify-center border-2 transition-colors ${
+                        matchedRecipe
+                          ? 'bg-emerald-500/20 border-emerald-400 hover:bg-emerald-500/30 cursor-pointer'
+                          : 'bg-[#151e2b] border-white/10 cursor-not-allowed'
+                      }`}
+                      title={
+                        matchedRecipe
+                          ? `Craft ${matchedRecipe.output.count}x ${matchedRecipe.name}`
+                          : 'Place matching recipe pattern in grid'
+                      }
+                    >
+                      {matchedRecipe ? (
+                        <>
+                          <img
+                            src={getItemIconUrl(matchedRecipe.output.item) ?? ''}
+                            alt={matchedRecipe.name}
+                            className="w-[74%] h-[74%] object-contain pixelated"
+                          />
+                          {matchedRecipe.output.count > 1 && (
+                            <span className="absolute bottom-0 right-0.5 font-mono-num text-[10px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
+                              {matchedRecipe.output.count}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <Hammer className="w-4 h-4 text-slate-600" />
+                      )}
+                    </button>
+                    <span className="text-[10px] font-semibold text-emerald-300 whitespace-nowrap">
+                      {matchedRecipe ? 'Craft' : 'Output'}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            {/* Quick Hotbar Strip & Clear Utility at Bottom of Creative Mode */}
-            <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2 shrink-0">
-              <span className="text-[11px] font-semibold text-slate-400 uppercase hidden sm:inline">
-                Hotbar
-              </span>
-              <div className="grid grid-cols-9 gap-1.5 flex-1 max-w-xl">
-                {inventory.slice(0, 9).map((slot, idx) => {
-                  const addr: SlotAddress = { kind: 'player', index: idx };
+            {/* 27-Slot Backpack Grid */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span className="font-semibold text-slate-300">Backpack</span>
+                <span className="hidden sm:inline whitespace-nowrap">
+                  Tap to move · Double-tap equips
+                </span>
+              </div>
+
+              <div className="grid grid-cols-9 gap-1 sm:gap-1.5">
+                {inventory.slice(9, 36).map((slot, idx) => {
+                  const realIdx = idx + 9;
+                  const addr: SlotAddress = { kind: 'player', index: realIdx };
+                  const isSel = selected?.kind === 'addr' && isSameAddr(selected.addr, addr);
                   return (
                     <SlotCell
-                      key={idx}
+                      key={realIdx}
                       slot={slot}
-                      highlight={idx === selectedHotbar}
-                      sizeClass="w-full aspect-square"
-                      selected={selected?.kind === 'addr' && isSameAddr(selected.addr, addr)}
+                      sizeClass="w-full aspect-square max-h-[54px]"
+                      selected={isSel}
                       onClick={() => handleAddrClick(addr)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        handleAddrClick(addr, true);
+                      }}
                       onDoubleClick={() => onQuickTransfer(addr)}
                       onDragStart={(e) => handleDragStartAddr(e, addr)}
                       onDrop={(e) => handleDropOnAddr(e, addr)}
@@ -942,85 +1043,99 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   );
                 })}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  onClearCreativeHotbar();
-                  setSelected(null);
-                }}
-                className="h-9 px-2.5 rounded bg-rose-950/75 hover:bg-rose-900/85 border border-rose-500/35 text-rose-200 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                title="Clear all 9 hotbar slots"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Clear Bar</span>
-              </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Item Inspector & Action Footer */}
-        <div className="px-4 py-2.5 bg-[#0c121a] border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {inspectedDef ? (
-              <>
-                <div className="w-8 h-8 rounded-sm bg-[#16202e] border border-white/10 flex items-center justify-center shrink-0">
-                  <img
-                    src={getItemIconUrl(inspectedDef.id) ?? ''}
-                    alt=""
-                    className="w-6 h-6 pixelated"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`text-xs font-bold ${rarityTextClass(inspectedDef.rarity)}`}>
-                      {inspectedDef.name}
-                    </span>
-                    {inspectedDef.attackDamage && (
-                      <span className="text-[10px] font-mono-num text-rose-300">
-                        DMG {inspectedDef.attackDamage}
-                      </span>
-                    )}
-                    {inspectedDef.armorDefense && (
-                      <span className="text-[10px] font-mono-num text-sky-300">
-                        DEF +{inspectedDef.armorDefense}
-                      </span>
-                    )}
-                    {inspectedSlot?.maxDurability && (
-                      <span className="text-[10px] font-mono-num text-emerald-300">
-                        DUR {inspectedSlot.durability ?? inspectedSlot.maxDurability}/
-                        {inspectedSlot.maxDurability}
-                      </span>
-                    )}
-                    {inspectedDef.fuelSeconds && (
-                      <span className="text-[10px] font-mono-num text-amber-300">
-                        FUEL {inspectedDef.fuelSeconds}s
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-slate-400 truncate max-w-md">
-                    {inspectedDef.description}
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <Compass className="w-4 h-4" />
-                <span>Select any item slot to inspect stats, equip, consume, or drop</span>
+      {/* Docked Single-Row Hotbar + Selected Item Inspector & Quick Actions */}
+      <footer className="shrink-0 px-2.5 sm:px-3 py-1.5 bg-[#121a24] border-t border-white/12 flex items-center justify-between gap-2">
+        {/* Left: Compact Selected Item Inspector (visible on wide landscape/tablet/desktop) */}
+        <div className="hidden md:flex items-center gap-2 min-w-0 flex-1 max-w-[270px]">
+          {inspectedDef ? (
+            <>
+              <div className="w-8 h-8 rounded-sm bg-[#0b1017] border border-white/12 flex items-center justify-center shrink-0">
+                <img
+                  src={getItemIconUrl(inspectedDef.id) ?? ''}
+                  alt=""
+                  className="w-6 h-6 object-contain pixelated"
+                />
               </div>
-            )}
-          </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`text-xs font-bold truncate ${rarityTextClass(inspectedDef.rarity)}`}
+                  >
+                    {inspectedDef.name}
+                  </span>
+                  {inspectedDef.attackDamage && (
+                    <span className="text-[10px] font-mono-num text-rose-300 shrink-0">
+                      {inspectedDef.attackDamage} DMG
+                    </span>
+                  )}
+                  {inspectedDef.armorDefense && (
+                    <span className="text-[10px] font-mono-num text-sky-300 shrink-0">
+                      +{inspectedDef.armorDefense} DEF
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  {inspectedSlot?.maxDurability
+                    ? `DUR ${inspectedSlot.durability ?? inspectedSlot.maxDurability}/${inspectedSlot.maxDurability} · `
+                    : ''}
+                  {inspectedDef.description}
+                </div>
+              </div>
+            </>
+          ) : (
+            <span className="text-[11px] text-slate-500 truncate">
+              Select a slot to inspect
+            </span>
+          )}
+        </div>
 
-          {/* Quick Actions for Selected Player Slot */}
+        {/* Center: Always-Visible 9-Slot Hotbar (fixed compact square height for maximum grid space) */}
+        <div className="min-w-0 overflow-x-auto overscroll-contain touch-pan-x mx-auto">
+          <div className="flex items-center gap-1 w-max mx-auto">
+            {inventory.slice(0, 9).map((slot, idx) => {
+              const addr: SlotAddress = { kind: 'player', index: idx };
+              const isSel = selected?.kind === 'addr' && isSameAddr(selected.addr, addr);
+              return (
+                <SlotCell
+                  key={idx}
+                  slot={slot}
+                  highlight={idx === selectedHotbar}
+                  sizeClass="w-[clamp(32px,4.9vw,46px)] h-[clamp(32px,4.9vw,46px)] shrink-0"
+                  selected={isSel}
+                  onClick={() => handleAddrClick(addr)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    handleAddrClick(addr, true);
+                  }}
+                  onDoubleClick={() => onQuickTransfer(addr)}
+                  onDragStart={(e) => handleDragStartAddr(e, addr)}
+                  onDrop={(e) => handleDropOnAddr(e, addr)}
+                />
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right: Contextual Quick Actions */}
+        <div className="flex items-center gap-1 shrink-0">
           {selectedPlayerDef && selectedPlayerSlot?.item !== null && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <>
               {(selectedPlayerDef.foodHunger || selectedPlayerDef.potionEffect) && (
                 <button
                   type="button"
                   onClick={() => onEatSlot(selectedPlayerIdx)}
-                  className="h-8 px-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-2 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  title={selectedPlayerDef.potionEffect ? 'Drink' : 'Eat'}
                 >
                   <Utensils className="w-3.5 h-3.5" />
-                  <span>{selectedPlayerDef.potionEffect ? 'Drink' : 'Eat'}</span>
+                  <span className="hidden lg:inline">
+                    {selectedPlayerDef.potionEffect ? 'Drink' : 'Eat'}
+                  </span>
                 </button>
               )}
               {selectedPlayerDef.armorSlot && (
@@ -1030,10 +1145,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     onQuickTransfer({ kind: 'player', index: selectedPlayerIdx });
                     setSelected(null);
                   }}
-                  className="h-8 px-2.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-2 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Equip"
                 >
                   <Shield className="w-3.5 h-3.5" />
-                  <span>Equip</span>
+                  <span className="hidden lg:inline">Equip</span>
                 </button>
               )}
               {creativeAllowed ? (
@@ -1043,10 +1159,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     onClearCreativeSlot(selectedPlayerIdx);
                     setSelected(null);
                   }}
-                  className="h-8 px-2.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-2 rounded bg-rose-900/75 hover:bg-rose-800 border border-rose-500/35 text-rose-100 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Clear selected slot"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear Slot</span>
+                  <span className="hidden lg:inline">Clear</span>
                 </button>
               ) : (
                 <button
@@ -1055,16 +1172,31 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     onDropSlot(selectedPlayerIdx, false);
                     setSelected(null);
                   }}
-                  className="h-8 px-2.5 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  className="h-8 px-2 rounded bg-rose-900/75 hover:bg-rose-800 border border-rose-500/35 text-rose-100 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  title="Drop selected item"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Drop</span>
+                  <span className="hidden lg:inline">Drop</span>
                 </button>
               )}
-            </div>
+            </>
+          )}
+          {creativeAllowed && effectiveViewMode === 'creative' && (
+            <button
+              type="button"
+              onClick={() => {
+                onClearCreativeHotbar();
+                setSelected(null);
+              }}
+              className="h-8 px-2 rounded bg-[#1d2736] hover:bg-rose-900/80 border border-white/14 text-slate-200 hover:text-rose-100 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Clear all 9 hotbar slots"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Clear Bar</span>
+            </button>
           )}
         </div>
-      </div>
+      </footer>
     </div>
   );
 };

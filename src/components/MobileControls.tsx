@@ -27,7 +27,9 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const joyTouchId = useRef<number | null>(null);
   const lookTouchId = useRef<number | null>(null);
   const jumpTouchId = useRef<number | null>(null);
+  const mineTouchId = useRef<number | null>(null);
   const lastLookPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lastMinePos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastTouchActionMs = useRef<number>(0);
 
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
@@ -122,8 +124,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     if (lookTouchId.current !== null) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
-      // Never steal active joystick or jump/swim finger
-      if (t.identifier === joyTouchId.current || t.identifier === jumpTouchId.current) continue;
+      // Never steal active joystick, jump/swim, or hold-to-mine finger
+      if (
+        t.identifier === joyTouchId.current ||
+        t.identifier === jumpTouchId.current ||
+        t.identifier === mineTouchId.current
+      ) {
+        continue;
+      }
       lookTouchId.current = t.identifier;
       lastLookPos.current = { x: t.clientX, y: t.clientY };
       break;
@@ -149,6 +157,71 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         lookTouchId.current = null;
         break;
       }
+    }
+  };
+
+  // Same-finger Hold-to-Mine + Drag-to-Aim: keeps the button fixed while sliding rotates camera & crosshair
+  const handleMineStart = (e: React.TouchEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    markTouchAction();
+    if (mineTouchId.current === null && e.changedTouches.length > 0) {
+      const t = e.changedTouches[0];
+      mineTouchId.current = t.identifier;
+      lastMinePos.current = { x: t.clientX, y: t.clientY };
+    }
+    onAction('mine', true);
+    setMineHeld(true);
+  };
+
+  const handleMineMove = (e: React.TouchEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (mineTouchId.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === mineTouchId.current) {
+        const dx = t.clientX - lastMinePos.current.x;
+        const dy = t.clientY - lastMinePos.current.y;
+        lastMinePos.current = { x: t.clientX, y: t.clientY };
+        if (dx !== 0 || dy !== 0) {
+          onLookDelta(dx * 1.15, dy * 1.15);
+        }
+        break;
+      }
+    }
+  };
+
+  const handleMineEnd = (e: React.TouchEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let released = mineTouchId.current === null;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === mineTouchId.current) {
+        mineTouchId.current = null;
+        released = true;
+        break;
+      }
+    }
+    if (released) {
+      onAction('mine', false);
+      setMineHeld(false);
+    }
+  };
+
+  const handleMineCancel = (e: React.TouchEvent) => {
+    e.stopPropagation();
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === mineTouchId.current) {
+        mineTouchId.current = null;
+        onAction('mine', false);
+        setMineHeld(false);
+        return;
+      }
+    }
+    if (mineTouchId.current === null) {
+      onAction('mine', false);
+      setMineHeld(false);
     }
   };
 
@@ -246,27 +319,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
           {/* 2x2 Action Cluster */}
           <div className="grid grid-cols-2 gap-2">
-            {/* Mine / Instant Break (Hold or Tap) */}
+            {/* Mine / Instant Break (Hold or Tap, slide same finger to aim freely) */}
             <button
               type="button"
-              onTouchStart={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                markTouchAction();
-                onAction('mine', true);
-                setMineHeld(true);
-              }}
-              onTouchEnd={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onAction('mine', false);
-                setMineHeld(false);
-              }}
-              onTouchCancel={(e) => {
-                e.stopPropagation();
-                onAction('mine', false);
-                setMineHeld(false);
-              }}
+              onTouchStart={handleMineStart}
+              onTouchMove={handleMineMove}
+              onTouchEnd={handleMineEnd}
+              onTouchCancel={handleMineCancel}
               onMouseDown={(e) => {
                 if (isGhostClick()) return;
                 e.stopPropagation();

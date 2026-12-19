@@ -58,6 +58,27 @@ export enum BlockType {
   REDSTONE_LAMP = 55,
   RESPAWN_ANCHOR = 56,
   LADDER = 57,
+  // Stage 2 Functional Utility & Crafting Stations (append-only for save compatibility)
+  BLAST_FURNACE = 58,
+  SMOKER = 59,
+  STONECUTTER = 60,
+  SMITHING_TABLE = 61,
+  CRAFTER = 62,
+  ANVIL = 63,
+  GRINDSTONE = 64,
+  ENCHANTING_TABLE = 65,
+  LOOM = 66,
+  BREWING_STAND = 67,
+  CARTOGRAPHY_TABLE = 68,
+  COMPOSTER = 69,
+  CAULDRON = 70,
+  // Stonecutter decorative voxel variants
+  POLISHED_GRANITE = 71,
+  POLISHED_DIORITE = 72,
+  POLISHED_ANDESITE = 73,
+  CHISELED_STONE = 74,
+  CUT_SANDSTONE = 75,
+  SMOOTH_STONE = 76,
 }
 
 export type ItemId = BlockType | string;
@@ -127,11 +148,67 @@ export interface ActiveEffect {
   duration: number;
 }
 
+export type EnchantmentId =
+  | 'efficiency'
+  | 'unbreaking'
+  | 'fortune'
+  | 'sharpness'
+  | 'smite'
+  | 'protection'
+  | 'feather_falling'
+  | 'power'
+  | 'flame'
+  | 'knockback';
+
+export interface EnchantmentEntry {
+  id: EnchantmentId;
+  level: number;
+}
+
+export type BannerColorId =
+  | 'white'
+  | 'red'
+  | 'blue'
+  | 'green'
+  | 'amber'
+  | 'purple'
+  | 'slate'
+  | 'emerald';
+
+export type BannerPatternId =
+  | 'stripe_v'
+  | 'stripe_h'
+  | 'cross'
+  | 'chevron'
+  | 'border'
+  | 'diamond'
+  | 'circle'
+  | 'gradient';
+
+export interface BannerData {
+  baseColor: BannerColorId;
+  layers: Array<{ pattern: BannerPatternId; color: BannerColorId }>;
+}
+
+export interface MapData {
+  id: number;
+  centerX: number;
+  centerZ: number;
+  scale: 1 | 2 | 4;
+  locked: boolean;
+  label?: string;
+}
+
 export interface InventorySlot {
   item: ItemId | null;
   count: number;
   durability?: number;
   maxDurability?: number;
+  enchantments?: EnchantmentEntry[];
+  priorWorkCost?: number;
+  customName?: string;
+  bannerData?: BannerData;
+  mapData?: MapData;
 }
 
 export interface EquipmentState {
@@ -154,13 +231,77 @@ export interface FurnaceState {
 
 export type BiomeType = 'Plains' | 'Forest' | 'Desert' | 'Mountains' | 'Snowy Peaks' | 'River';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+
+export type GraphicsMode = 'auto' | 'manual';
 
 export type TouchMode = 'auto' | 'on' | 'off';
 
 export type GameMode = 'survival' | 'creative';
 
 export type WeatherMode = 'dynamic' | 'clear' | 'rain';
+
+export type StationType =
+  | 'furnace'
+  | 'blast_furnace'
+  | 'smoker'
+  | 'campfire'
+  | 'crafting_table'
+  | 'stonecutter'
+  | 'smithing_table'
+  | 'crafter'
+  | 'anvil'
+  | 'grindstone'
+  | 'enchanting_table'
+  | 'loom'
+  | 'brewing_stand'
+  | 'cartography_table'
+  | 'composter'
+  | 'cauldron';
+
+export interface CampfireSlotState {
+  slot: InventorySlot;
+  cookProgress: number;
+  cookTime: number;
+}
+
+export interface BrewingStandState {
+  ingredient: InventorySlot;
+  fuel: InventorySlot;
+  bottles: [InventorySlot, InventorySlot, InventorySlot];
+  brewProgress: number;
+  brewTime: number;
+  fuelRemaining: number;
+  fuelMax: number;
+}
+
+export interface CrafterState {
+  grid: InventorySlot[]; // length 9
+  locked: boolean[]; // length 9
+  output: InventorySlot;
+  lastPowered: boolean;
+}
+
+export interface EnchantOffer {
+  id: EnchantmentId;
+  level: number;
+  extraEnchants?: EnchantmentEntry[];
+  xpLevelCost: number;
+  lapisCost: number;
+}
+
+export type StationState =
+  | { type: 'furnace' | 'blast_furnace' | 'smoker'; furnace: FurnaceState }
+  | { type: 'campfire'; slots: CampfireSlotState[] }
+  | { type: 'crafter'; crafter: CrafterState }
+  | { type: 'anvil'; left: InventorySlot; right: InventorySlot }
+  | { type: 'grindstone'; top: InventorySlot; bottom: InventorySlot }
+  | { type: 'enchanting_table'; item: InventorySlot; lapis: InventorySlot; seed: number }
+  | { type: 'loom'; banner: InventorySlot; dye: InventorySlot }
+  | { type: 'brewing_stand'; brewing: BrewingStandState }
+  | { type: 'cartography_table'; mapSlot: InventorySlot; extraSlot: InventorySlot }
+  | { type: 'composter'; fillLevel: number; hasBoneMeal: boolean }
+  | { type: 'cauldron'; liquid: 'empty' | 'water'; level: 0 | 1 | 2 | 3 };
 
 export type GameScreen =
   | 'menu'
@@ -169,17 +310,26 @@ export type GameScreen =
   | 'inventory'
   | 'crafting_table'
   | 'furnace'
+  | 'station'
   | 'chest'
   | 'dead'
   | 'exited';
 
 export interface GameSettings {
   quality: GraphicsQuality;
+  graphicsMode?: GraphicsMode;
+  waterReflections?: boolean;
+  animatedWater?: boolean;
+  cloudDetail?: boolean;
+  foliageDetail?: boolean;
+  activeTexturePackId?: string;
   sensitivity: number; // 0.3 to 2.0
   gyroscope: boolean;
   gyroSensitivity: number; // 0.3 to 2.0
   fov: number; // 60 to 100
-  volume: number; // 0 to 1
+  volume: number; // 0 to 1 (master)
+  musicVolume: number; // 0 to 1 (background music)
+  sfxVolume: number; // 0 to 1 (sound effects & ambience)
   muted: boolean;
   touchMode: TouchMode;
   weatherMode: WeatherMode;
@@ -255,7 +405,13 @@ export interface HudSnapshot {
   activeChestSlots: InventorySlot[] | null;
   activeFurnacePos: string | null;
   activeFurnace: FurnaceState | null;
+  activeStationPos: string | null;
+  activeStationType: StationType | null;
+  activeStation: StationState | null;
+  activeBookshelfCount: number;
   fps: number;
+  resolvedQuality?: GraphicsQuality;
+  graphicsSummary?: string;
   loadedChunks: number;
   toastMessage: string | null;
 }
@@ -287,4 +443,5 @@ export interface WorldSaveData {
   modifiedBlocks: Array<[string, number]>;
   chests?: Array<[string, InventorySlot[]]>;
   furnaces?: Array<[string, FurnaceState]>;
+  stations?: Array<[string, StationState]>;
 }

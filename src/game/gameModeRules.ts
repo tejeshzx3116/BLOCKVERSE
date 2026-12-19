@@ -77,8 +77,8 @@ export function canBreakBlockInMode(
 ): boolean {
   if (blockType === BlockType.AIR) return false;
   if (mode === 'creative') {
-    // Protect bottom bedrock floor (y <= 1) from accidental void holes while allowing full sculpting above
-    if (blockType === BlockType.BEDROCK) return blockY > 1;
+    // Protect bottom bedrock boundary (y === 0) from accidental void holes while allowing full sculpting above
+    if (blockType === BlockType.BEDROCK) return blockY > 0;
     return breakable;
   }
   return breakable;

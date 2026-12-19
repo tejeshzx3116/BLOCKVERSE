@@ -3,6 +3,8 @@ import { ArrowRight, Flame, Package, Scissors, X } from 'lucide-react';
 import { getItemDef } from '../game/blocks';
 import { SMELT_RECIPES } from '../game/crafting';
 import { SlotAddress } from '../game/engine';
+import { formatEnchantment } from '../game/enchantments';
+import { BANNER_COLOR_HEX } from '../game/stations';
 import { getItemIconUrl } from '../game/textures';
 import { FurnaceState, InventorySlot, ItemRarity } from '../game/types';
 
@@ -76,6 +78,15 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   const durRatio = hasDur
     ? Math.max(0, Math.min(1, (slot.durability ?? 0) / (slot.maxDurability ?? 1)))
     : 1;
+  const isEnchanted = Boolean(slot.enchantments && slot.enchantments.length > 0);
+  const displayName = slot.customName ?? def?.name ?? '';
+  const enchText = isEnchanted
+    ? '\n' + slot.enchantments!.map((e) => formatEnchantment(e)).join(', ')
+    : '';
+  const mapText = slot.mapData
+    ? `\nMap 1:${slot.mapData.scale}${slot.mapData.locked ? ' (Locked)' : ''} @ ${slot.mapData.centerX}, ${slot.mapData.centerZ}`
+    : '';
+  const bannerHex = slot.bannerData ? BANNER_COLOR_HEX[slot.bannerData.baseColor] : null;
 
   return (
     <button
@@ -87,29 +98,44 @@ export const SlotCell: React.FC<SlotCellProps> = ({
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
-      title={def ? `${def.name}${slot.count > 1 ? ` (${slot.count})` : ''}` : label ?? 'Empty'}
-      className={`relative ${sizeClass} rounded-sm flex items-center justify-center transition-colors cursor-pointer select-none ${
+      title={
+        def
+          ? `${displayName}${slot.count > 1 ? ` (${slot.count})` : ''}${enchText}${mapText}`
+          : label ?? 'Empty'
+      }
+      className={`relative ${sizeClass} rounded-sm flex items-center justify-center transition-colors cursor-pointer select-none shrink-0 ${
         selected
           ? 'bg-emerald-500/25 border-2 border-emerald-400'
           : highlight
-          ? 'bg-[#1c2838] border border-sky-400/50 hover:border-sky-300'
+          ? 'bg-[#1c2838] border-2 border-amber-300/80 hover:border-amber-200'
+          : isEnchanted
+          ? 'bg-purple-950/55 border border-purple-400/85 hover:border-fuchsia-300'
           : `bg-[#182230] border ${slot.item ? rarityBorderClass(def?.rarity) : 'border-white/12'} hover:border-white/35`
       }`}
     >
+      {bannerHex && (
+        <span
+          className="absolute inset-1 rounded-[2px] opacity-20 pointer-events-none"
+          style={{ backgroundColor: bannerHex }}
+        />
+      )}
+      {isEnchanted && (
+        <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-fuchsia-300 pointer-events-none" />
+      )}
       {label && !iconUrl && (
-        <span className="text-[9px] font-medium text-slate-500 uppercase tracking-tight">
+        <span className="text-[9px] font-medium text-slate-500 uppercase tracking-tight leading-none text-center px-0.5 truncate max-w-full">
           {label}
         </span>
       )}
       {iconUrl && (
         <img
           src={iconUrl}
-          alt={def?.name ?? ''}
-          className="w-8 h-8 sm:w-9 sm:h-9 pixelated pointer-events-none"
+          alt={displayName}
+          className="w-[74%] h-[74%] object-contain pixelated pointer-events-none"
         />
       )}
       {slot.count > 1 && (
-        <span className="absolute bottom-0.5 right-1 font-mono-num text-[11px] font-bold text-white drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
+        <span className="absolute bottom-0 right-0.5 font-mono-num text-[10px] font-bold text-white leading-tight drop-shadow-[0_1px_2px_rgba(0,0,0,1)]">
           {slot.count}
         </span>
       )}

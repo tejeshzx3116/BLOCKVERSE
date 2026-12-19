@@ -10,8 +10,23 @@ import {
   isBlockLiquid,
   isBlockSolid,
 } from './blocks';
-import { findSmeltRecipe } from './crafting';
+import { findSmeltRecipe, matchCraftingGrid } from './crafting';
 import { CreatureManager } from './creatures';
+import {
+  cloneSlotData,
+  computeAnvilResult,
+  computeGrindstoneResult,
+  generateEnchantOffers,
+  getEfficiencyMultiplier,
+  getFeatherFallingReduction,
+  getFortuneBonusDrops,
+  getKnockbackBonus,
+  getMeleeEnchantBonus,
+  getPowerBowBonus,
+  getProtectionReduction,
+  hasFlameBow,
+  shouldConsumeDurability,
+} from './enchantments';
 import { EnvironmentSystem } from './environment';
 import { MenuShowcaseScene } from './menuShowcase';
 import {
@@ -23,6 +38,18 @@ import {
   shouldConsumeItem,
   shouldDamageTool,
 } from './gameModeRules';
+import {
+  createDefaultStationState,
+  dyeItemToBannerColor,
+  findSmithingRecipe,
+  findThermalRecipe,
+  getCompostChance,
+  getStonecutterRecipes,
+  isBrewingFuel,
+  isFurnaceLike,
+  tickBrewingStand,
+  tickThermalFurnace,
+} from './stations';
 import {
   computeWaterVerticalVelocity,
   findAccessibleWaterExitLedge,
@@ -44,13 +71,37 @@ import {
   emptySlot,
   loadSavedWorld,
   normalizeInventory,
+  normalizeSlot,
   PLAYER_INVENTORY_SIZE,
   saveWorld,
 } from './storage';
-import { createBlockAtlasTexture, createCrackTextures } from './textures';
+import {
+  AddonRecord,
+  computeActiveAddonHooks,
+  loadAllAddons,
+} from './addons';
+import {
+  AutoGraphicsGovernor,
+  GRAPHICS_PRESETS,
+  resolveInitialQuality,
+} from './graphicsProfile';
+import {
+  compositePackOntoAtlas,
+  DEFAULT_PACK_ID,
+  getAllTexturePacks,
+  TexturePackRecord,
+} from './texturePacks';
+import {
+  createAnimatedWaterTexture,
+  createBlockAtlasTexture,
+  createCrackTextures,
+  setActiveAtlasCanvas,
+} from './textures';
 import {
   ActiveEffect,
   ArmorSlotType,
+  BannerColorId,
+  BannerPatternId,
   BlockType,
   DamageCause,
   EquipmentState,
@@ -58,10 +109,13 @@ import {
   GameMode,
   GameScreen,
   GameSettings,
+  GraphicsQuality,
   HudSnapshot,
   InventorySlot,
   ItemId,
   PotionEffectType,
+  StationState,
+  StationType,
   WorldSaveData,
 } from './types';
 import { CHUNK_HEIGHT, VoxelWorld } from './world';
@@ -166,6 +220,25 @@ function getColorForItem(item: ItemId): number {
       [BlockType.MELON]: 0x4d7c0f,
       [BlockType.BED]: 0xdc2626,
       [BlockType.RESPAWN_ANCHOR]: 0xc084fc,
+      [BlockType.BLAST_FURNACE]: 0x475569,
+      [BlockType.SMOKER]: 0x6b4423,
+      [BlockType.STONECUTTER]: 0x94a3b8,
+      [BlockType.SMITHING_TABLE]: 0x334155,
+      [BlockType.CRAFTER]: 0x64748b,
+      [BlockType.ANVIL]: 0x1e293b,
+      [BlockType.GRINDSTONE]: 0x9ca3af,
+      [BlockType.ENCHANTING_TABLE]: 0x991b1b,
+      [BlockType.LOOM]: 0xb45309,
+      [BlockType.BREWING_STAND]: 0xc084fc,
+      [BlockType.CARTOGRAPHY_TABLE]: 0x78350f,
+      [BlockType.COMPOSTER]: 0x7c5328,
+      [BlockType.CAULDRON]: 0x334155,
+      [BlockType.POLISHED_GRANITE]: 0xa66353,
+      [BlockType.POLISHED_DIORITE]: 0xe5e7eb,
+      [BlockType.POLISHED_ANDESITE]: 0x8f969e,
+      [BlockType.CHISELED_STONE]: 0x80858c,
+      [BlockType.CUT_SANDSTONE]: 0xe3c88d,
+      [BlockType.SMOOTH_STONE]: 0xa1a5ab,
     };
     return map[item as BlockType] ?? 0x94a3b8;
   }
@@ -187,6 +260,9 @@ export class BlockverseEngine {
   private envMapTex: THREE.Texture | null = null;
 
   private atlasTexture: THREE.CanvasTexture;
+  private atlasCanvas: HTMLCanvasElement;
+  private waterTexture: THREE.CanvasTexture;
+  private waterCanvas: HTMLCanvasElement;
   private crackTextures: THREE.CanvasTexture[];
   private world!: VoxelWorld;
   private env!: EnvironmentSystem;
@@ -221,11 +297,14 @@ export class BlockverseEngine {
   private nextDropId = 1;
   private sharedDropGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
 
-  // Persistent world block entities (Chests & Furnaces)
+  // Persistent world block entities (Chests, Furnaces & Unified Stations)
   private chests = new Map<string, InventorySlot[]>();
   private furnaces = new Map<string, FurnaceState>();
+  private stations = new Map<string, StationState>();
   private activeChestPos: string | null = null;
   private activeFurnacePos: string | null = null;
+  private activeStationPos: string | null = null;
+  private activeStationType: StationType | null = null;
   private spawnOverride: { x: number; y: number; z: number } | null = null;
 
   // Player state
@@ -259,6 +338,9 @@ export class BlockverseEngine {
   private elapsedWaterTime = 0;
   private waterExitBoostTimer = 0;
   private waterExitCooldown = 0;
+  private savedSurvivalTimeOfDay: number | null = null;
+  private savedSurvivalDayCount: number | null = null;
+  private savedSurvivalRaining: boolean | null = null;
 
   private hungerDrainAccum = 0;
   private regenAccum = 0;
@@ -312,6 +394,11 @@ export class BlockverseEngine {
   private fpsSamples = 0;
   private fpsAccum = 0;
   private currentFps = 60;
+  private resolvedQuality: GraphicsQuality = 'medium';
+  private graphicsSummary = 'Auto';
+  private graphicsGovernor: AutoGraphicsGovernor;
+  private activeAddons: AddonRecord[] = [];
+  private activeAddonBonusOreChance = 0;
   private menuOrbitAngle = 0;
   private toastMessage: string | null = null;
   private toastTimer = 0;
@@ -326,14 +413,28 @@ export class BlockverseEngine {
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareGl();
 
+    const initialResolved = resolveInitialQuality(
+      this.settings.graphicsMode,
+      this.settings.quality,
+      this.isSoftwareGl
+    );
+    this.resolvedQuality = initialResolved.quality;
+    this.graphicsSummary = initialResolved.summary;
+    this.graphicsGovernor = new AutoGraphicsGovernor(
+      this.resolvedQuality,
+      this.isSoftwareGl ? 'low' : 'ultra'
+    );
+
+    const initPreset = GRAPHICS_PRESETS[this.resolvedQuality];
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && initialSettings.quality !== 'low',
+      antialias: !this.isSoftwareGl && this.resolvedQuality !== 'low',
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && initialSettings.quality !== 'low';
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && initPreset.shadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.applyRendererPixelRatio();
     this.renderer.setSize(
@@ -365,8 +466,12 @@ export class BlockverseEngine {
     this.scene.environmentIntensity = 0.45;
     pmrem.dispose();
 
-    const { texture } = createBlockAtlasTexture();
+    const { texture, canvas } = createBlockAtlasTexture();
     this.atlasTexture = texture;
+    this.atlasCanvas = canvas;
+    const waterTexBundle = createAnimatedWaterTexture();
+    this.waterTexture = waterTexBundle.texture;
+    this.waterCanvas = waterTexBundle.canvas;
     this.crackTextures = createCrackTextures();
 
     const hlGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.005, 1.005, 1.005));
@@ -454,9 +559,15 @@ export class BlockverseEngine {
     if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
     this.scene.add(this.debrisMesh);
 
-    this.env = new EnvironmentSystem(this.scene, this.settings.quality, this.isSoftwareGl);
+    this.env = new EnvironmentSystem(this.scene, this.resolvedQuality, this.isSoftwareGl);
     this.env.setWeatherMode(this.settings.weatherMode);
-    this.sound.setSettings(this.settings.volume, this.settings.muted);
+    this.env.setCloudDetail(this.settings.cloudDetail !== false);
+    this.sound.setSettings(
+      this.settings.volume,
+      this.settings.muted,
+      this.settings.musicVolume,
+      this.settings.sfxVolume
+    );
 
     const saved = loadSavedWorld();
     if (saved) {
@@ -472,7 +583,7 @@ export class BlockverseEngine {
         this.atlasTexture,
         this.envMapTex,
         w / h,
-        this.settings.quality,
+        this.resolvedQuality,
         this.isSoftwareGl
       );
     } catch {
@@ -490,12 +601,13 @@ export class BlockverseEngine {
     this.updateHeldVisual();
     this.emitHud();
     this.startLoop();
+
+    // Load persisted offline Texture Pack & Add-ons asynchronously without blocking first paint
+    void this.hydrateCustomAssets();
   }
 
   private getRenderDistance(): number {
-    if (this.settings.quality === 'high') return 4;
-    if (this.settings.quality === 'medium') return 3;
-    return 2;
+    return GRAPHICS_PRESETS[this.resolvedQuality].renderDistance;
   }
 
   private applyRendererPixelRatio() {
@@ -503,9 +615,96 @@ export class BlockverseEngine {
       this.renderer.setPixelRatio(1);
       return;
     }
-    const maxDpr =
-      this.settings.quality === 'high' ? 2 : this.settings.quality === 'medium' ? 1.5 : 1.0;
+    const maxDpr = GRAPHICS_PRESETS[this.resolvedQuality].maxDpr;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+  }
+
+  private applyResolvedGraphicsTier(tier: GraphicsQuality) {
+    this.resolvedQuality = tier;
+    const preset = GRAPHICS_PRESETS[tier];
+    this.applyRendererPixelRatio();
+
+    const shadows = !this.isSoftwareGl && preset.shadowsEnabled;
+    this.renderer.shadowMap.enabled = shadows;
+    this.env?.configureShadowQuality(tier);
+    this.env?.setCloudDetail(this.settings.cloudDetail !== false);
+    this.menuShowcase?.configureQuality(tier, this.isSoftwareGl);
+    if (this.world) {
+      this.world.setShadowsEnabled(shadows);
+      this.world.setGraphicsOptions({
+        aoStrength: preset.aoStrength,
+        foliageDetail: this.settings.foliageDetail !== false,
+        waterReflections: preset.waterReflection && this.settings.waterReflections !== false,
+        animatedWater: preset.waterAnimation && this.settings.animatedWater !== false,
+        waterOpacity: preset.waterOpacity,
+        envMapIntensity: preset.envMapIntensity,
+      });
+    }
+    if (this.creatures) {
+      this.creatures.setShadowsEnabled(shadows);
+      this.creatures.setQuality(tier);
+    }
+  }
+
+  private async hydrateCustomAssets() {
+    try {
+      const targetPackId = this.settings.activeTexturePackId || DEFAULT_PACK_ID;
+      if (targetPackId !== DEFAULT_PACK_ID) {
+        const packs = await getAllTexturePacks();
+        const found = packs.find((p) => p.id === targetPackId);
+        if (found) {
+          await this.applyTexturePack(found, false);
+        }
+      }
+    } catch {
+      // Safe fallback to built-in default atlas
+    }
+    try {
+      const addons = await loadAllAddons();
+      this.applyAddonsList(addons, false);
+    } catch {
+      // Safe fallback with zero crashes
+    }
+  }
+
+  public async applyTexturePack(pack: TexturePackRecord | null, showNotice = true): Promise<void> {
+    try {
+      const result = await compositePackOntoAtlas(this.atlasCanvas, pack, this.waterCanvas);
+      setActiveAtlasCanvas(this.atlasCanvas);
+      this.atlasTexture.needsUpdate = true;
+      this.waterTexture.needsUpdate = true;
+      this.world?.setFoliageTint(result.foliageTint);
+      this.env?.setSkyTint(result.skyTint);
+      if (showNotice) {
+        const label = pack && pack.id !== DEFAULT_PACK_ID ? pack.name : 'BLOCKVERSE Default';
+        const suffix =
+          result.failedTiles > 0 ? ` (${result.failedTiles} invalid tile fell back)` : '';
+        this.showToast(`Texture pack: ${label}${suffix}`);
+      }
+      this.emitHud();
+    } catch {
+      this.showToast('Texture pack failed to apply — kept Default safely.');
+    }
+  }
+
+  public applyAddonsList(addons: AddonRecord[], showNotice = true): void {
+    try {
+      this.activeAddons = addons;
+      const hooks = computeActiveAddonHooks(addons);
+      this.activeAddonBonusOreChance = hooks.rules.bonusOreDropChance;
+      this.creatures?.setAddonMobs(hooks.mobs);
+      this.creatures?.setAddonAnimMultipliers(hooks.animations.walkSpeedMult);
+      this.world?.setAddonStructures(hooks.structures);
+      this.sound.setAddonAudioProfile(hooks.audio.pitchMultiplier, hooks.audio.reverbBoost);
+      this.env?.setForceFireflies(hooks.rules.fireflyGlow);
+      if (showNotice) {
+        const count = addons.filter((a) => a.enabled).length;
+        this.showToast(`Add-ons synced (${count} active)`);
+      }
+      this.emitHud();
+    } catch {
+      this.showToast('An add-on encountered an error and was safely skipped.');
+    }
   }
 
   public async requestGyroPermission(): Promise<boolean> {
@@ -525,6 +724,7 @@ export class BlockverseEngine {
 
   public applySettings(next: GameSettings) {
     const gyroChanged = next.gyroscope !== this.settings.gyroscope;
+    const prevMode = this.settings.graphicsMode;
     this.settings = { ...next };
     if (gyroChanged) {
       this.lastGyroAlpha = null;
@@ -533,20 +733,18 @@ export class BlockverseEngine {
     }
     this.camera.fov = next.fov;
     this.camera.updateProjectionMatrix();
-    this.applyRendererPixelRatio();
 
-    const shadows = !this.isSoftwareGl && next.quality !== 'low';
-    this.renderer.shadowMap.enabled = shadows;
-    this.env.configureShadowQuality(next.quality);
-    this.env.setWeatherMode(next.weatherMode);
-    this.menuShowcase?.configureQuality(next.quality, this.isSoftwareGl);
-    if (this.world) this.world.setShadowsEnabled(shadows);
-    if (this.creatures) {
-      this.creatures.setShadowsEnabled(shadows);
-      this.creatures.setQuality(next.quality);
+    const resolved = resolveInitialQuality(next.graphicsMode, next.quality, this.isSoftwareGl);
+    this.graphicsSummary = resolved.summary;
+    if (next.graphicsMode !== prevMode || next.graphicsMode === 'manual') {
+      this.graphicsGovernor.setTier(resolved.quality, this.isSoftwareGl ? 'low' : 'ultra');
+      this.applyResolvedGraphicsTier(resolved.quality);
+    } else {
+      this.applyResolvedGraphicsTier(this.resolvedQuality);
     }
+    this.env.setWeatherMode(next.weatherMode);
 
-    this.sound.setSettings(next.volume, next.muted);
+    this.sound.setSettings(next.volume, next.muted, next.musicVolume, next.sfxVolume);
     this.emitHud();
   }
 
@@ -562,8 +760,11 @@ export class BlockverseEngine {
     this.clearDrops();
     this.chests.clear();
     this.furnaces.clear();
+    this.stations.clear();
     this.activeChestPos = null;
     this.activeFurnacePos = null;
+    this.activeStationPos = null;
+    this.activeStationType = null;
 
     if (this.world) {
       this.scene.remove(this.world.group);
@@ -574,13 +775,26 @@ export class BlockverseEngine {
       this.creatures.dispose();
     }
 
-    const shadows = !this.isSoftwareGl && this.settings.quality !== 'low';
-    this.world = new VoxelWorld(seed, this.atlasTexture, shadows, modified);
+    const preset = GRAPHICS_PRESETS[this.resolvedQuality];
+    const shadows = !this.isSoftwareGl && preset.shadowsEnabled;
+    this.world = new VoxelWorld(seed, this.atlasTexture, shadows, modified, this.waterTexture);
+    this.world.setGraphicsOptions({
+      aoStrength: preset.aoStrength,
+      foliageDetail: this.settings.foliageDetail !== false,
+      waterReflections: preset.waterReflection && this.settings.waterReflections !== false,
+      animatedWater: preset.waterAnimation && this.settings.animatedWater !== false,
+      waterOpacity: preset.waterOpacity,
+      envMapIntensity: preset.envMapIntensity,
+    });
     this.scene.add(this.world.group);
 
     this.creatures = new CreatureManager();
-    this.creatures.setQuality(this.settings.quality);
+    this.creatures.setQuality(this.resolvedQuality);
     this.scene.add(this.creatures.group);
+
+    if (this.activeAddons.length > 0) {
+      this.applyAddonsList(this.activeAddons, false);
+    }
   }
 
   private syncCameraToPlayer(bobY = 0) {
@@ -633,7 +847,30 @@ export class BlockverseEngine {
       this.miningProgress = 0;
       this.miningTargetKey = null;
       this.crackBox.visible = false;
+      // Restore Survival's day/night cycle cleanly (default to crisp morning if world started in Creative)
+      this.env.timeOfDay = this.savedSurvivalTimeOfDay ?? 0.34;
+      if (this.savedSurvivalDayCount !== null) {
+        this.env.dayCount = this.savedSurvivalDayCount;
+      }
+      if (this.savedSurvivalRaining !== null) {
+        this.env.isRaining = this.savedSurvivalRaining;
+      } else {
+        this.env.isRaining = this.settings.weatherMode === 'rain';
+      }
+      this.savedSurvivalTimeOfDay = null;
+      this.savedSurvivalDayCount = null;
+      this.savedSurvivalRaining = null;
+      this.env.update(0, this.playerPos, this.world.getTorchPositions(), false);
     } else {
+      // Preserve Survival's current time/weather so switching back never breaks it
+      this.savedSurvivalTimeOfDay = this.env.timeOfDay;
+      this.savedSurvivalDayCount = this.env.dayCount;
+      this.savedSurvivalRaining = this.env.isRaining;
+      this.env.timeOfDay = EnvironmentSystem.CREATIVE_MIDDAY_TIME;
+      if (this.settings.weatherMode === 'dynamic') {
+        this.env.isRaining = false;
+      }
+      this.env.update(0, this.playerPos, this.world.getTorchPositions(), false);
       this.creatures?.calmHostiles();
       this.deathCause = null;
       this.deathMessage = null;
@@ -725,13 +962,18 @@ export class BlockverseEngine {
     this.equipment = createEmptyEquipment();
     this.selectedHotbar = 0;
 
-    this.env.timeOfDay = 0.34;
+    this.savedSurvivalTimeOfDay = null;
+    this.savedSurvivalDayCount = null;
+    this.savedSurvivalRaining = null;
+    this.env.timeOfDay =
+      this.gameMode === 'creative' ? EnvironmentSystem.CREATIVE_MIDDAY_TIME : 0.34;
     this.env.dayCount = 1;
     this.env.isRaining = this.settings.weatherMode === 'rain';
 
     this.world.pregenerateAround(this.playerPos, Math.min(2, this.getRenderDistance()));
+    this.env.update(0, this.playerPos, this.world.getTorchPositions(), false);
     this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
-    this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.settings.quality !== 'low');
+    this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
 
     this.syncCameraToPlayer(0);
     this.updateHeldVisual();
@@ -771,58 +1013,105 @@ export class BlockverseEngine {
 
     this.inventory = normalizeInventory(save.inventory);
     this.equipment = save.equipment
-      ? { ...createEmptyEquipment(), ...save.equipment }
+      ? {
+          helmet: normalizeSlot(save.equipment.helmet),
+          chestplate: normalizeSlot(save.equipment.chestplate),
+          leggings: normalizeSlot(save.equipment.leggings),
+          boots: normalizeSlot(save.equipment.boots),
+          shield: normalizeSlot(save.equipment.shield),
+        }
       : createEmptyEquipment();
 
     if (save.chests) {
       for (const [k, slots] of save.chests) {
         const padded = createEmptyChestSlots();
         for (let i = 0; i < Math.min(slots.length, CHEST_SLOTS_COUNT); i++) {
-          padded[i] = { ...slots[i] };
+          padded[i] = normalizeSlot(slots[i]);
         }
         this.chests.set(k, padded);
       }
     }
     if (save.furnaces) {
       for (const [k, f] of save.furnaces) {
-        this.furnaces.set(k, {
+        const normalizedFurnace: FurnaceState = {
           ...createEmptyFurnaceState(),
           ...f,
-          input: { ...f.input },
-          fuel: { ...f.fuel },
-          output: { ...f.output },
-        });
+          input: normalizeSlot(f.input),
+          fuel: normalizeSlot(f.fuel),
+          output: normalizeSlot(f.output),
+        };
+        this.furnaces.set(k, normalizedFurnace);
+      }
+    }
+    if (save.stations) {
+      for (const [k, st] of save.stations) {
+        if (!st || !st.type) continue;
+        if (st.type === 'furnace') {
+          this.furnaces.set(k, {
+            ...createEmptyFurnaceState(),
+            ...st.furnace,
+            input: normalizeSlot(st.furnace.input),
+            fuel: normalizeSlot(st.furnace.fuel),
+            output: normalizeSlot(st.furnace.output),
+          });
+        } else {
+          this.stations.set(k, JSON.parse(JSON.stringify(st)) as StationState);
+        }
       }
     }
 
     this.env.dayCount = save.dayCount ?? 1;
-    this.env.timeOfDay = save.timeOfDay ?? 0.34;
-    this.env.isRaining = Boolean(save.isRaining);
+    if (this.gameMode === 'creative') {
+      this.savedSurvivalTimeOfDay =
+        typeof save.timeOfDay === 'number' && Number.isFinite(save.timeOfDay)
+          ? save.timeOfDay
+          : 0.34;
+      this.savedSurvivalDayCount = save.dayCount ?? 1;
+      this.savedSurvivalRaining = Boolean(save.isRaining);
+      this.env.timeOfDay = EnvironmentSystem.CREATIVE_MIDDAY_TIME;
+      this.env.isRaining = this.settings.weatherMode === 'rain';
+    } else {
+      this.savedSurvivalTimeOfDay = null;
+      this.savedSurvivalDayCount = null;
+      this.savedSurvivalRaining = null;
+      this.env.timeOfDay = save.timeOfDay ?? 0.34;
+      this.env.isRaining = Boolean(save.isRaining);
+    }
 
     this.world.pregenerateAround(this.playerPos, Math.min(2, this.getRenderDistance()));
-    // Guarantee loaded position is not stuck inside blocks or fallen into void
-    if (
+    // Preserve underground world coordinates on load; only fall back to surface if truly corrupt/void
+    const invalidCoords =
       !Number.isFinite(this.playerPos.x) ||
       !Number.isFinite(this.playerPos.y) ||
       !Number.isFinite(this.playerPos.z) ||
-      this.playerPos.y < 2 ||
-      this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z, 1.72)
-    ) {
-      const recoveredY = this.world.findSafeStandingY(
-        this.playerPos.x,
-        this.playerPos.z,
-        Math.max(2, this.playerPos.y)
-      );
-      if (recoveredY !== null) {
-        this.playerPos.y = recoveredY;
+      this.playerPos.y < 0;
+    if (invalidCoords) {
+      const safeX = Number.isFinite(this.playerPos.x) ? this.playerPos.x : 0.5;
+      const safeZ = Number.isFinite(this.playerPos.z) ? this.playerPos.z : 0.5;
+      this.playerPos.copy(this.world.findSafeSpawnPosition(safeX, safeZ));
+    } else if (this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z, 1.72)) {
+      if (!this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z, 1.32)) {
+        // Fits safely while crouching under a low underground ceiling
       } else {
-        this.playerPos.copy(this.world.findSafeSpawnPosition(this.playerPos.x, this.playerPos.z));
+        const localAdjusted = this.tryLocalDepenetrate(1.32);
+        if (!localAdjusted) {
+          const nearY = this.world.findSafeStandingY(
+            this.playerPos.x,
+            this.playerPos.z,
+            Math.max(1, this.playerPos.y),
+            false
+          );
+          if (nearY !== null) {
+            this.playerPos.y = nearY;
+          }
+        }
       }
     }
     this.highestYBeforeFall = this.playerPos.y;
 
+    this.env.update(0, this.playerPos, this.world.getTorchPositions(), false);
     this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
-    this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.settings.quality !== 'low');
+    this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
 
     this.syncCameraToPlayer(0);
     this.updateHeldVisual();
@@ -831,13 +1120,22 @@ export class BlockverseEngine {
 
   public saveNow(showToast = true): boolean {
     const data: WorldSaveData = {
-      version: 3,
+      version: 5,
       gameMode: this.gameMode,
       seed: this.world.seed,
       savedAt: Date.now(),
-      dayCount: this.env.dayCount,
-      timeOfDay: this.env.timeOfDay,
-      isRaining: this.env.isRaining,
+      dayCount:
+        this.gameMode === 'creative' && this.savedSurvivalDayCount !== null
+          ? this.savedSurvivalDayCount
+          : this.env.dayCount,
+      timeOfDay:
+        this.gameMode === 'creative'
+          ? this.savedSurvivalTimeOfDay ?? EnvironmentSystem.CREATIVE_MIDDAY_TIME
+          : this.env.timeOfDay,
+      isRaining:
+        this.gameMode === 'creative' && this.savedSurvivalRaining !== null
+          ? this.savedSurvivalRaining
+          : this.env.isRaining,
       spawnOverride: this.spawnOverride,
       player: {
         x: Number(this.playerPos.x.toFixed(2)),
@@ -852,24 +1150,31 @@ export class BlockverseEngine {
         level: this.level,
         isFlying: this.gameMode === 'creative' ? this.isFlying : false,
       },
-      inventory: this.inventory.map((s) => ({ ...s })),
+      inventory: this.inventory.map((s) => cloneSlotData(s)),
       equipment: {
-        helmet: { ...this.equipment.helmet },
-        chestplate: { ...this.equipment.chestplate },
-        leggings: { ...this.equipment.leggings },
-        boots: { ...this.equipment.boots },
-        shield: { ...this.equipment.shield },
+        helmet: cloneSlotData(this.equipment.helmet),
+        chestplate: cloneSlotData(this.equipment.chestplate),
+        leggings: cloneSlotData(this.equipment.leggings),
+        boots: cloneSlotData(this.equipment.boots),
+        shield: cloneSlotData(this.equipment.shield),
       },
       modifiedBlocks: this.world.exportModifiedBlocks(),
-      chests: Array.from(this.chests.entries()).map(([k, arr]) => [k, arr.map((s) => ({ ...s }))]),
+      chests: Array.from(this.chests.entries()).map(([k, arr]) => [
+        k,
+        arr.map((s) => cloneSlotData(s)),
+      ]),
       furnaces: Array.from(this.furnaces.entries()).map(([k, f]) => [
         k,
         {
           ...f,
-          input: { ...f.input },
-          fuel: { ...f.fuel },
-          output: { ...f.output },
+          input: cloneSlotData(f.input),
+          fuel: cloneSlotData(f.fuel),
+          output: cloneSlotData(f.output),
         },
+      ]),
+      stations: Array.from(this.stations.entries()).map(([k, st]) => [
+        k,
+        JSON.parse(JSON.stringify(st)) as StationState,
       ]),
     };
     const ok = saveWorld(data);
@@ -895,6 +1200,10 @@ export class BlockverseEngine {
 
     if (screen !== 'chest') this.activeChestPos = null;
     if (screen !== 'furnace') this.activeFurnacePos = null;
+    if (screen !== 'station') {
+      this.activeStationPos = null;
+      this.activeStationType = null;
+    }
 
     if (screen === 'playing') {
       this.sound.unlock();
@@ -1050,7 +1359,9 @@ export class BlockverseEngine {
       if (transfer <= 0) return false;
 
       if (dst.item === null) {
-        this.setSlotRef(to, { item: src.item, count: transfer });
+        const splitClone = cloneSlotData(src);
+        splitClone.count = transfer;
+        this.setSlotRef(to, splitClone);
       } else {
         dst.count += transfer;
       }
@@ -1061,8 +1372,17 @@ export class BlockverseEngine {
       return true;
     }
 
-    // Merge identical stackable items
-    if (dst.item === src.item && maxStack > 1 && dst.count < maxStack) {
+    // Merge identical stackable items (never merge items with different enchantments/custom metadata)
+    const sameMeta =
+      !src.enchantments?.length &&
+      !dst.enchantments?.length &&
+      !src.customName &&
+      !dst.customName &&
+      !src.bannerData &&
+      !dst.bannerData &&
+      !src.mapData &&
+      !dst.mapData;
+    if (dst.item === src.item && maxStack > 1 && dst.count < maxStack && sameMeta) {
       const move = Math.min(maxStack - dst.count, src.count);
       dst.count += move;
       src.count -= move;
@@ -1075,8 +1395,8 @@ export class BlockverseEngine {
     // Full swap (verify reverse slot constraint too!)
     if (!this.canPlaceInAddress(from, dst.item)) return false;
 
-    this.setSlotRef(from, { ...dst });
-    this.setSlotRef(to, { ...src });
+    this.setSlotRef(from, cloneSlotData(dst));
+    this.setSlotRef(to, cloneSlotData(src));
     this.updateHeldVisual();
     this.emitHud();
     return true;
@@ -1090,7 +1410,7 @@ export class BlockverseEngine {
 
     // From equipment/chest/furnace -> player inventory
     if (addr.kind !== 'player') {
-      const ok = this.addSlotToInventory({ ...src });
+      const ok = this.addSlotToInventory(cloneSlotData(src));
       if (ok) {
         this.setSlotRef(addr, emptySlot());
         this.updateHeldVisual();
@@ -1138,12 +1458,8 @@ export class BlockverseEngine {
     for (let i = 0; i < this.inventory.length; i++) {
       const s = this.inventory[i];
       if (s.item === item && s.count > 0) {
-        const taken: InventorySlot = {
-          item: s.item,
-          count: 1,
-          ...(s.durability !== undefined ? { durability: s.durability } : {}),
-          ...(s.maxDurability !== undefined ? { maxDurability: s.maxDurability } : {}),
-        };
+        const taken = cloneSlotData(s);
+        taken.count = 1;
         s.count -= 1;
         if (s.count <= 0) this.inventory[i] = emptySlot();
         this.updateHeldVisual();
@@ -1266,7 +1582,7 @@ export class BlockverseEngine {
     });
     const mesh = new THREE.Mesh(this.sharedDropGeo, mat);
     mesh.position.copy(pos);
-    mesh.castShadow = !this.isSoftwareGl && this.settings.quality !== 'low';
+    mesh.castShadow = !this.isSoftwareGl && this.resolvedQuality !== 'low';
     this.dropsGroup.add(mesh);
 
     this.droppedItems.push({
@@ -1351,9 +1667,20 @@ export class BlockverseEngine {
     const maxStack = def?.maxStack ?? 64;
     let remaining = incoming.count;
 
-    if (maxStack > 1) {
+    const hasUniqueMeta =
+      Boolean(incoming.enchantments?.length) ||
+      Boolean(incoming.customName) ||
+      Boolean(incoming.bannerData) ||
+      Boolean(incoming.mapData);
+
+    if (maxStack > 1 && !hasUniqueMeta) {
       for (const slot of this.inventory) {
-        if (slot.item === incoming.item && slot.count < maxStack) {
+        const slotHasMeta =
+          Boolean(slot.enchantments?.length) ||
+          Boolean(slot.customName) ||
+          Boolean(slot.bannerData) ||
+          Boolean(slot.mapData);
+        if (slot.item === incoming.item && slot.count < maxStack && !slotHasMeta) {
           const add = Math.min(maxStack - slot.count, remaining);
           slot.count += add;
           remaining -= add;
@@ -1364,12 +1691,9 @@ export class BlockverseEngine {
     for (let i = 0; i < this.inventory.length; i++) {
       if (this.inventory[i].item === null) {
         const add = Math.min(maxStack, remaining);
-        this.inventory[i] = {
-          item: incoming.item,
-          count: add,
-          ...(incoming.durability !== undefined ? { durability: incoming.durability } : {}),
-          ...(incoming.maxDurability !== undefined ? { maxDurability: incoming.maxDurability } : {}),
-        };
+        const cloned = cloneSlotData(incoming);
+        cloned.count = add;
+        this.inventory[i] = cloned;
         remaining -= add;
         if (remaining <= 0) return true;
       }
@@ -1414,9 +1738,10 @@ export class BlockverseEngine {
     if (!shouldDamageTool(this.gameMode)) return;
     const slot = this.inventory[slotIdx];
     if (!slot || !slot.item || slot.maxDurability === undefined) return;
+    if (!shouldConsumeDurability(slot)) return;
     const nextDur = (slot.durability ?? slot.maxDurability) - amount;
     if (nextDur <= 0) {
-      const name = getItemDef(slot.item)?.name ?? 'Tool';
+      const name = slot.customName ?? getItemDef(slot.item)?.name ?? 'Tool';
       this.inventory[slotIdx] = emptySlot();
       this.sound.playBreak('stone');
       this.showToast(`${name} broke!`);
@@ -1432,9 +1757,10 @@ export class BlockverseEngine {
     for (const p of parts) {
       const s = this.equipment[p];
       if (s.item && s.maxDurability !== undefined) {
+        if (!shouldConsumeDurability(s)) continue;
         const nextDur = (s.durability ?? s.maxDurability) - 1;
         if (nextDur <= 0) {
-          const name = getItemDef(s.item)?.name ?? 'Armour';
+          const name = s.customName ?? getItemDef(s.item)?.name ?? 'Armour';
           this.equipment[p] = emptySlot();
           this.showToast(`${name} broke!`);
         } else {
@@ -1510,48 +1836,74 @@ export class BlockverseEngine {
     return true;
   }
 
-  // --- Furnace Background Smelting Loop ---
+  // --- Unified Station Background Ticking (Furnaces, Blast Furnace, Smoker, Campfire, Brewing Stand, Crafter) ---
+  private isAdjToRedstoneLamp(posKey: string): boolean {
+    const parts = posKey.split(',').map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return false;
+    const [x, y, z] = parts;
+    const dirs = [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, -1, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ];
+    for (const [dx, dy, dz] of dirs) {
+      if (this.world.getBlock(x + dx, y + dy, z + dz) === BlockType.REDSTONE_LAMP) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private updateFurnaces(dt: number) {
+    // 1. Classic Furnaces
     for (const f of this.furnaces.values()) {
-      const recipe = findSmeltRecipe(f.input.item);
-      const canOutput =
-        recipe &&
-        (f.output.item === null ||
-          (f.output.item === recipe.output &&
-            f.output.count + recipe.outputCount <= (getItemDef(recipe.output)?.maxStack ?? 64)));
-
-      if (f.burnRemaining > 0) {
-        f.burnRemaining = Math.max(0, f.burnRemaining - dt);
+      const prevOut = f.output.count;
+      const recipe = findThermalRecipe('furnace', f.input.item);
+      tickThermalFurnace('furnace', f, dt);
+      if (recipe && f.output.count > prevOut) {
+        this.addXp(recipe.xpReward);
       }
+    }
 
-      // Consume next fuel item if needed and recipe ready
-      if (f.burnRemaining <= 0 && recipe && canOutput && f.fuel.item && f.fuel.count > 0) {
-        const fuelSecs = getFuelSeconds(f.fuel.item);
-        if (fuelSecs > 0) {
-          f.burnRemaining = fuelSecs;
-          f.burnMax = fuelSecs;
-          f.fuel.count -= 1;
-          if (f.fuel.count <= 0) f.fuel = emptySlot();
-        }
-      }
-
-      if (f.burnRemaining > 0 && recipe && canOutput) {
-        f.smeltTime = recipe.smeltTime;
-        f.smeltProgress += dt;
-        if (f.smeltProgress >= recipe.smeltTime) {
-          f.smeltProgress = 0;
-          f.input.count -= 1;
-          if (f.input.count <= 0) f.input = emptySlot();
-
-          if (f.output.item === null) {
-            f.output = createItemSlot(recipe.output, recipe.outputCount);
-          } else {
-            f.output.count += recipe.outputCount;
-          }
+    // 2. Unified Stations
+    for (const [posKey, st] of this.stations.entries()) {
+      if (st.type === 'blast_furnace' || st.type === 'smoker') {
+        const prevOut = st.furnace.output.count;
+        const recipe = findThermalRecipe(st.type, st.furnace.input.item);
+        tickThermalFurnace(st.type, st.furnace, dt);
+        if (recipe && st.furnace.output.count > prevOut) {
           this.addXp(recipe.xpReward);
         }
-      } else {
-        f.smeltProgress = Math.max(0, f.smeltProgress - dt * 2);
+      } else if (st.type === 'campfire') {
+        for (const cSlot of st.slots) {
+          if (!cSlot.slot.item || cSlot.slot.count <= 0) {
+            cSlot.cookProgress = 0;
+            continue;
+          }
+          const recipe = findThermalRecipe('campfire', cSlot.slot.item);
+          if (!recipe) {
+            cSlot.cookProgress = 0;
+            continue;
+          }
+          cSlot.cookTime = recipe.smeltTime;
+          cSlot.cookProgress += dt;
+          if (cSlot.cookProgress >= cSlot.cookTime) {
+            cSlot.cookProgress = 0;
+            cSlot.slot = createItemSlot(recipe.output, recipe.outputCount);
+            this.addXp(recipe.xpReward);
+          }
+        }
+      } else if (st.type === 'brewing_stand') {
+        tickBrewingStand(st.brewing, dt);
+      } else if (st.type === 'crafter') {
+        const powered = this.isAdjToRedstoneLamp(posKey);
+        if (powered && !st.crafter.lastPowered) {
+          this.runCrafterOnce(posKey, st, false);
+        }
+        st.crafter.lastPowered = powered;
       }
     }
   }
@@ -1714,15 +2066,152 @@ export class BlockverseEngine {
     return false;
   }
 
+  /**
+   * Finds the exact highest top surface of any solid block intersecting the player's
+   * horizontal footprint below/at `maxTopY`, preventing floating-point snap-ups into ceilings.
+   */
+  private findSupportTopAt(
+    x: number,
+    nextY: number,
+    z: number,
+    height: number,
+    maxTopY: number
+  ): number | null {
+    const hw = 0.28;
+    const minX = Math.floor(x - hw);
+    const maxX = Math.floor(x + hw);
+    const minY = Math.floor(nextY + 0.001);
+    const maxY = Math.floor(nextY + height - 0.001);
+    const minZ = Math.floor(z - hw);
+    const maxZ = Math.floor(z + hw);
+
+    let bestTop: number | null = null;
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        for (let by = minY; by <= maxY; by++) {
+          if (isBlockSolid(this.world.getBlock(bx, by, bz))) {
+            const top = by + 1;
+            if (top <= maxTopY && (bestTop === null || top > bestTop)) {
+              bestTop = top;
+            }
+          }
+        }
+      }
+    }
+    return bestTop;
+  }
+
+  /**
+   * Finds the exact lowest bottom face of any solid block overlapping the player's head
+   * at or above `minBottomY`, preventing ceiling hits from pushing the player downward through floors.
+   */
+  private findCeilingBottomAt(
+    x: number,
+    nextY: number,
+    z: number,
+    height: number,
+    minBottomY: number
+  ): number | null {
+    const hw = 0.28;
+    const minX = Math.floor(x - hw);
+    const maxX = Math.floor(x + hw);
+    const minY = Math.floor(nextY + 0.001);
+    const maxY = Math.floor(nextY + height - 0.001);
+    const minZ = Math.floor(z - hw);
+    const maxZ = Math.floor(z + hw);
+
+    let bestBottom: number | null = null;
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        for (let by = minY; by <= maxY; by++) {
+          if (isBlockSolid(this.world.getBlock(bx, by, bz))) {
+            if (by >= minBottomY && (bestBottom === null || by < bestBottom)) {
+              bestBottom = by;
+            }
+          }
+        }
+      }
+    }
+    return bestBottom;
+  }
+
+  /**
+   * Strictly local anti-stuck nudge that keeps underground coordinates intact and
+   * NEVER teleports the player to the surface grassland.
+   */
+  private tryLocalDepenetrate(height: number): boolean {
+    const x = this.playerPos.x;
+    const y = this.playerPos.y;
+    const z = this.playerPos.z;
+
+    // 1. Nudge slightly toward the current block center (fixes minor tunnel wall corner grazes)
+    const cx = Math.floor(x) + 0.5;
+    const cz = Math.floor(z) + 0.5;
+    if (Math.hypot(cx - x, cz - z) <= 0.45) {
+      if (!this.collidesAt(cx, y, z, height)) {
+        this.playerPos.x = cx;
+        return true;
+      }
+      if (!this.collidesAt(x, y, cz, height)) {
+        this.playerPos.z = cz;
+        return true;
+      }
+      if (!this.collidesAt(cx, y, cz, height)) {
+        this.playerPos.x = cx;
+        this.playerPos.z = cz;
+        return true;
+      }
+    }
+
+    // 2. Try tiny cardinal horizontal nudges away from overlapping side blocks
+    const nudges = [0.08, 0.18, 0.3];
+    const dirs: Array<[number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    for (const d of nudges) {
+      for (const [dx, dz] of dirs) {
+        const nx = x + dx * d;
+        const nz = z + dz * d;
+        if (!this.collidesAt(nx, y, nz, height)) {
+          this.playerPos.x = nx;
+          this.playerPos.z = nz;
+          return true;
+        }
+      }
+    }
+
+    // 3. Try small local upward lift (strictly <= 1.05 blocks — never jumps to surface)
+    for (let dy = 0.05; dy <= 1.05; dy += 0.1) {
+      const ny = y + dy;
+      if (!this.collidesAt(x, ny, z, height)) {
+        this.playerPos.y = ny;
+        this.playerVel.y = Math.max(0, this.playerVel.y);
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   private tryAttackCreature(range = 4.2, overrideDmg?: number): boolean {
     if (this.attackCooldown > 0 && overrideDmg === undefined) return false;
     this.camera.getWorldDirection(_lookDir);
     const cHit = this.creatures.raycastCreature(this.camera.position, _lookDir, range);
     if (!cHit) return false;
 
-    const held = getItemDef(this.inventory[this.selectedHotbar]?.item ?? null);
+    const heldSlot = this.inventory[this.selectedHotbar];
+    const held = getItemDef(heldSlot?.item ?? null);
     const strengthBonus = this.hasEffect('strength') ? 5 : 0;
-    const dmg = (overrideDmg ?? held?.attackDamage ?? 2) + strengthBonus;
+    const isUndead =
+      Boolean(cHit.creature.profile.burnsInSunlight) ||
+      cHit.creature.kind.includes('zombie') ||
+      cHit.creature.kind.includes('skeleton');
+    const enchantBonus =
+      overrideDmg === undefined ? getMeleeEnchantBonus(heldSlot, isUndead) : 0;
+    const dmg = (overrideDmg ?? held?.attackDamage ?? 2) + strengthBonus + enchantBonus;
     this.attackCooldown = 0.36;
     this.swingProgress = 1;
     this.sound.playAttack();
@@ -1737,6 +2226,17 @@ export class BlockverseEngine {
       this.playerPos,
       this.gameMode === 'survival'
     );
+    // Apply Knockback enchantment push
+    if (overrideDmg === undefined) {
+      const kb = getKnockbackBonus(heldSlot);
+      if (kb > 0) {
+        const dx = cHit.creature.position.x - this.playerPos.x;
+        const dz = cHit.creature.position.z - this.playerPos.z;
+        const len = Math.hypot(dx, dz) || 1;
+        cHit.creature.velocity.x += (dx / len) * kb;
+        cHit.creature.velocity.z += (dz / len) * kb;
+      }
+    }
     if (res.killed) {
       for (const drop of res.drops) {
         if (drop.count > 0) {
@@ -1813,9 +2313,11 @@ export class BlockverseEngine {
           }
         }
         this.sound.playAttack();
+        const powerBonus = getPowerBowBonus(slot);
+        const flameBonus = hasFlameBow(slot) ? 3 : 0;
         this.damageEquippedTool(this.selectedHotbar, 1);
-        if (!this.tryAttackCreature(26, 11)) {
-          this.showToast('Arrow fired');
+        if (!this.tryAttackCreature(26, 11 + powerBonus + flameBonus)) {
+          this.showToast(flameBonus > 0 ? 'Flaming Arrow fired' : 'Arrow fired');
         }
         return true;
       }
@@ -1986,7 +2488,7 @@ export class BlockverseEngine {
             z: hit.blockPos.z + 0.5,
           };
           this.health = Math.min(this.maxHealth, this.health + 6);
-          if (this.env.isNight() || this.env.timeOfDay > 0.68) {
+          if (this.gameMode === 'survival' && (this.env.isNight() || this.env.timeOfDay > 0.68)) {
             this.env.timeOfDay = 0.28;
             this.env.dayCount += 1;
             this.showToast('Slept until Dawn · Spawn point set');
@@ -2007,6 +2509,55 @@ export class BlockverseEngine {
           this.showToast('Respawn Anchor bound here');
           return;
         }
+        // All 13 new functional utility & crafting stations + Campfire
+        const stationType = targetDef.interactive as StationType;
+        if (stationType === 'cauldron') {
+          const st = this.ensureStationAt(posKey, 'cauldron');
+          if (st && st.type === 'cauldron') {
+            if (heldItem === 'water_bucket' && st.level < 3) {
+              st.liquid = 'water';
+              st.level = 3;
+              this.sound.playFootstep('water');
+              this.showToast('Filled Cauldron (3/3)');
+              this.emitHud();
+              return;
+            }
+            if (heldItem === 'glass_bottle' && st.liquid === 'water' && st.level > 0) {
+              if (shouldConsumeItem(this.gameMode) && heldSlot && heldSlot.count > 0) {
+                heldSlot.count -= 1;
+                if (heldSlot.count <= 0) this.inventory[this.selectedHotbar] = emptySlot();
+              }
+              this.returnSlotToPlayer(createItemSlot('water_bottle', 1));
+              st.level -= 1;
+              if (st.level <= 0) {
+                st.level = 0;
+                st.liquid = 'empty';
+              }
+              this.sound.playFootstep('water');
+              this.showToast('Filled Water Bottle');
+              this.emitHud();
+              return;
+            }
+            if (heldItem === 'water_bottle' && st.level < 3) {
+              if (shouldConsumeItem(this.gameMode) && heldSlot && heldSlot.count > 0) {
+                heldSlot.count -= 1;
+                if (heldSlot.count <= 0) this.inventory[this.selectedHotbar] = emptySlot();
+              }
+              this.returnSlotToPlayer(createItemSlot('glass_bottle', 1));
+              st.liquid = 'water';
+              st.level += 1;
+              this.sound.playFootstep('water');
+              this.showToast(`Cauldron Water (${st.level}/3)`);
+              this.emitHud();
+              return;
+            }
+          }
+        }
+        this.ensureStationAt(posKey, stationType);
+        this.activeStationPos = posKey;
+        this.activeStationType = stationType;
+        this.setScreen('station');
+        return;
       }
     }
 
@@ -2118,10 +2669,12 @@ export class BlockverseEngine {
     if (this.screen !== 'playing' || rawAmount <= 0) return;
     if (getModeCapabilities(this.gameMode).invulnerable) return;
 
-    // Armor mitigates physical/mob hits; drowning, starvation, and void bypass armor
+    // Armor + Protection enchantment mitigate physical/mob hits; drowning, starvation, and void bypass armor
     const bypassArmor = cause === 'drowning' || cause === 'starvation' || cause === 'void';
     const defense = bypassArmor ? 0 : this.getArmorDefense();
-    const reduction = Math.min(0.75, defense * 0.032);
+    const baseRed = Math.min(0.75, defense * 0.032);
+    const protRed = bypassArmor ? 0 : getProtectionReduction(this.equipment);
+    const reduction = Math.min(0.82, baseRed + (1 - baseRed) * protRed);
     const finalDmg = Math.max(1, Math.round(rawAmount * (1 - reduction)));
     if (defense > 0 && cause === 'mob') this.damageEquippedArmor();
 
@@ -2229,8 +2782,10 @@ export class BlockverseEngine {
     this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 44, dt);
     this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 44, dt);
 
-    // Ensure immediate chunks around player are always generated before collision runs
+    // Ensure all 4 corners around the player are generated before collision runs
     this.world.ensureChunkLoadedAt(this.playerPos.x - 0.6, this.playerPos.z - 0.6);
+    this.world.ensureChunkLoadedAt(this.playerPos.x + 0.6, this.playerPos.z - 0.6);
+    this.world.ensureChunkLoadedAt(this.playerPos.x - 0.6, this.playerPos.z + 0.6);
     this.world.ensureChunkLoadedAt(this.playerPos.x + 0.6, this.playerPos.z + 0.6);
 
     const wantsCrouch = this.isCrouching();
@@ -2239,17 +2794,9 @@ export class BlockverseEngine {
     const crouching = wantsCrouch || ceilingBlocksStand;
     const pHeight = crouching ? 1.32 : 1.72;
 
-    // Anti-stuck recovery: if player ever overlaps a solid block, nudge safely upward out of it
+    // Strictly local anti-stuck recovery: never teleports underground players to the surface
     if (this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z, pHeight)) {
-      const recoveredY = this.world.findSafeStandingY(
-        this.playerPos.x,
-        this.playerPos.z,
-        this.playerPos.y
-      );
-      if (recoveredY !== null) {
-        this.playerPos.y = recoveredY;
-        this.playerVel.y = Math.max(0, this.playerVel.y);
-      }
+      this.tryLocalDepenetrate(pHeight);
     }
 
     const sprinting = !crouching && this.isSprinting();
@@ -2525,7 +3072,16 @@ export class BlockverseEngine {
         }
       } else {
         if (this.playerVel.y < 0) {
-          this.playerPos.y = Math.floor(nextY + 0.001) + 1.001;
+          const supportTop = this.findSupportTopAt(
+            this.playerPos.x,
+            nextY,
+            this.playerPos.z,
+            pHeight,
+            this.playerPos.y + 0.05
+          );
+          if (supportTop !== null) {
+            this.playerPos.y = supportTop + 0.001;
+          }
           this.onGround = true;
           this.waterExitBoostTimer = 0;
           if (flyingActive) {
@@ -2535,23 +3091,33 @@ export class BlockverseEngine {
           } else if (!wasOnGround && !inWater && !this.isGliding && this.gameMode === 'survival') {
             const fallDist = this.highestYBeforeFall - this.playerPos.y;
             if (fallDist > 4.2) {
-              const fallDmg = Math.floor((fallDist - 3.5) * 1.6);
+              const rawFall = Math.floor((fallDist - 3.5) * 1.6);
+              const featherRed = getFeatherFallingReduction(this.equipment);
+              const fallDmg = Math.max(1, Math.round(rawFall * (1 - featherRed)));
               this.damagePlayer(fallDmg, 'fall');
             }
           }
           this.highestYBeforeFall = this.playerPos.y;
         } else if (this.playerVel.y > 0) {
-          const ceilBlockY = Math.floor(nextY + pHeight - 0.001);
-          this.playerPos.y = Math.min(this.playerPos.y, ceilBlockY - pHeight - 0.002);
+          const ceilBlockY = this.findCeilingBottomAt(
+            this.playerPos.x,
+            nextY,
+            this.playerPos.z,
+            pHeight,
+            this.playerPos.y + pHeight - 0.05
+          );
+          if (ceilBlockY !== null) {
+            this.playerPos.y = Math.min(this.playerPos.y, ceilBlockY - pHeight - 0.002);
+          }
           this.waterExitBoostTimer = 0;
         }
         this.playerVel.y = 0;
       }
     }
 
-    if (this.playerPos.y < 1) {
+    // Only treat truly falling below bedrock (y < -1) as void — never trigger while mining at y = 1
+    if (this.playerPos.y < -1) {
       if (this.gameMode === 'creative') {
-        // Creative Mode void safety: gently lift builder back into safe sky instead of dying
         const surfaceY = this.world.getSurfaceY(
           Math.floor(this.playerPos.x),
           Math.floor(this.playerPos.z)
@@ -2760,6 +3326,7 @@ export class BlockverseEngine {
           const posKey = `${hit.blockPos.x},${hit.blockPos.y},${hit.blockPos.z}`;
           if (brokenType === BlockType.CHEST) this.chests.delete(posKey);
           if (brokenType === BlockType.FURNACE) this.furnaces.delete(posKey);
+          this.stations.delete(posKey);
 
           this.world.setBlock(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, BlockType.AIR);
           this.spawnBlockDebris(hit.blockPos, brokenType);
@@ -2790,6 +3357,9 @@ export class BlockverseEngine {
       } else if (heldDef?.toolCategory && heldDef.miningMultiplier) {
         speedMult = 1.25;
       }
+      if (toolMatches) {
+        speedMult *= getEfficiencyMultiplier(this.inventory[this.selectedHotbar]);
+      }
       if (!meetsTier) {
         speedMult *= 0.35;
       }
@@ -2814,7 +3384,7 @@ export class BlockverseEngine {
         const brokenType = hit.blockType;
         const posKey = `${hit.blockPos.x},${hit.blockPos.y},${hit.blockPos.z}`;
 
-        // Spill chest or furnace contents cleanly if workstation broken
+        // Spill chest, furnace, or station contents cleanly if workstation broken
         if (brokenType === BlockType.CHEST && this.chests.has(posKey)) {
           const chestSlots = this.chests.get(posKey)!;
           for (const cs of chestSlots) {
@@ -2833,6 +3403,10 @@ export class BlockverseEngine {
           }
           this.furnaces.delete(posKey);
         }
+        if (this.stations.has(posKey)) {
+          this.spillStationContents(posKey, hit.blockPos);
+          this.stations.delete(posKey);
+        }
 
         this.world.setBlock(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, BlockType.AIR);
         this.spawnBlockDebris(hit.blockPos, brokenType);
@@ -2842,8 +3416,27 @@ export class BlockverseEngine {
 
         if (meetsTier) {
           if (def.dropItem !== null) {
+            const isOreBlock =
+              brokenType === BlockType.COAL_ORE ||
+              brokenType === BlockType.IRON_ORE ||
+              brokenType === BlockType.COPPER_ORE ||
+              brokenType === BlockType.GOLD_ORE ||
+              brokenType === BlockType.REDSTONE_ORE ||
+              brokenType === BlockType.LAPIS_ORE ||
+              brokenType === BlockType.DIAMOND_ORE ||
+              brokenType === BlockType.EMERALD_ORE ||
+              brokenType === BlockType.CRYSTAL_ORE;
+            const addonBonus =
+              isOreBlock &&
+              this.activeAddonBonusOreChance > 0 &&
+              Math.random() < this.activeAddonBonusOreChance
+                ? 1
+                : 0;
+            const bonus =
+              (isOreBlock ? getFortuneBonusDrops(this.inventory[this.selectedHotbar]) : 0) +
+              addonBonus;
             this.spawnDroppedItem(
-              createItemSlot(def.dropItem, def.dropCount ?? 1),
+              createItemSlot(def.dropItem, (def.dropCount ?? 1) + bonus),
               hit.blockPos.clone().add(new THREE.Vector3(0.5, 0.55, 0.5)),
               0.25
             );
@@ -2897,8 +3490,22 @@ export class BlockverseEngine {
 
     const targetDef = blockHit ? BLOCK_DEFS[blockHit.blockType] : null;
     const interactLabels: Record<string, string> = {
-      crafting_table: 'Use 3x3 Crafting Table',
+      crafting_table: 'Use 3×3 Crafting Table',
       furnace: 'Open Furnace',
+      blast_furnace: 'Open Blast Furnace',
+      smoker: 'Open Smoker',
+      campfire: 'Cook on Campfire',
+      stonecutter: 'Open Stonecutter',
+      smithing_table: 'Open Smithing Table',
+      crafter: 'Open Crafter',
+      anvil: 'Open Anvil',
+      grindstone: 'Open Grindstone',
+      enchanting_table: 'Open Enchanting Table',
+      loom: 'Open Loom',
+      brewing_stand: 'Open Brewing Stand',
+      cartography_table: 'Open Cartography Table',
+      composter: 'Use Composter',
+      cauldron: 'Use Cauldron',
       chest: 'Open Storage Chest',
       bed: 'Rest & Set Spawn',
       respawn_anchor: 'Bind Respawn Anchor',
@@ -2906,6 +3513,11 @@ export class BlockverseEngine {
 
     const activeChestArr = this.activeChestPos ? this.chests.get(this.activeChestPos) ?? null : null;
     const activeFurn = this.activeFurnacePos ? this.furnaces.get(this.activeFurnacePos) ?? null : null;
+    const activeSt = this.activeStationPos ? this.stations.get(this.activeStationPos) ?? null : null;
+    const bookshelfCount =
+      this.activeStationType === 'enchanting_table' && this.activeStationPos
+        ? this.countNearbyBookshelves(this.activeStationPos)
+        : 0;
 
     this.callbacks.onHudUpdate({
       gameMode: this.gameMode,
@@ -2924,13 +3536,13 @@ export class BlockverseEngine {
       xpToNext: this.getXpToNextLevel(),
       level: this.level,
       selectedHotbar: this.selectedHotbar,
-      inventory: this.inventory.map((s) => ({ ...s })),
+      inventory: this.inventory.map((s) => cloneSlotData(s)),
       equipment: {
-        helmet: { ...this.equipment.helmet },
-        chestplate: { ...this.equipment.chestplate },
-        leggings: { ...this.equipment.leggings },
-        boots: { ...this.equipment.boots },
-        shield: { ...this.equipment.shield },
+        helmet: cloneSlotData(this.equipment.helmet),
+        chestplate: cloneSlotData(this.equipment.chestplate),
+        leggings: cloneSlotData(this.equipment.leggings),
+        boots: cloneSlotData(this.equipment.boots),
+        shield: cloneSlotData(this.equipment.shield),
       },
       activeEffects: this.activeEffects.map((e) => ({ ...e })),
       position: {
@@ -2966,17 +3578,23 @@ export class BlockverseEngine {
           : null,
       ridingMobName: this.creatures.getMountedHorse()?.name ?? null,
       activeChestPos: this.activeChestPos,
-      activeChestSlots: activeChestArr ? activeChestArr.map((s) => ({ ...s })) : null,
+      activeChestSlots: activeChestArr ? activeChestArr.map((s) => cloneSlotData(s)) : null,
       activeFurnacePos: this.activeFurnacePos,
       activeFurnace: activeFurn
         ? {
             ...activeFurn,
-            input: { ...activeFurn.input },
-            fuel: { ...activeFurn.fuel },
-            output: { ...activeFurn.output },
+            input: cloneSlotData(activeFurn.input),
+            fuel: cloneSlotData(activeFurn.fuel),
+            output: cloneSlotData(activeFurn.output),
           }
         : null,
+      activeStationPos: this.activeStationPos,
+      activeStationType: this.activeStationType,
+      activeStation: activeSt ? (JSON.parse(JSON.stringify(activeSt)) as StationState) : null,
+      activeBookshelfCount: bookshelfCount,
       fps: this.currentFps,
+      resolvedQuality: this.resolvedQuality,
+      graphicsSummary: this.graphicsSummary,
       loadedChunks: this.world.getChunkCount(),
       toastMessage: this.toastMessage,
     });
@@ -3008,16 +3626,30 @@ export class BlockverseEngine {
       this.screen === 'furnace' ||
       this.screen === 'chest' ||
       this.screen === 'crafting_table' ||
+      this.screen === 'station' ||
       this.screen === 'inventory';
     const isMenu = this.screen === 'menu' || this.screen === 'exited';
 
-    // Keep furnaces smelting while playing OR while looking inside the furnace UI
+    // Keep furnaces & timed stations ticking while playing OR while inside any workstation UI
     if (isPlaying || isWorkstationOpen) {
       this.updateFurnaces(dt);
     }
 
+    if (isPlaying && this.settings.graphicsMode === 'auto' && !this.isSoftwareGl) {
+      const nextAuto = this.graphicsGovernor.tick(dt, this.currentFps, true);
+      if (nextAuto && nextAuto !== this.resolvedQuality) {
+        this.applyResolvedGraphicsTier(nextAuto);
+        this.showToast(`Auto Graphics → ${GRAPHICS_PRESETS[nextAuto].label}`);
+      }
+    }
+
     this.elapsedWaterTime += dt;
-    this.world.updateWater(this.elapsedWaterTime);
+    this.world.updateWater(
+      this.elapsedWaterTime,
+      this.env.currentDayFactor,
+      this.env.isRaining,
+      this.env.currentSunColor
+    );
 
     if (isMenu) {
       if (this.menuShowcase) {
@@ -3043,7 +3675,12 @@ export class BlockverseEngine {
         this.getRenderDistance(),
         this.isSoftwareGl ? 1 : 2
       );
-      this.env.update(dt, this.playerPos, this.world.getTorchPositions(), true);
+      this.env.update(
+        dt,
+        this.playerPos,
+        this.world.getTorchPositions(),
+        this.gameMode === 'survival'
+      );
       const heldItem =
         this.inventory[this.selectedHotbar]?.count > 0
           ? this.inventory[this.selectedHotbar].item
@@ -3116,12 +3753,25 @@ export class BlockverseEngine {
         this.gameMode
       );
 
-      const headBlock = this.world.getBlock(
-        Math.floor(this.camera.position.x),
-        Math.floor(this.camera.position.y),
-        Math.floor(this.camera.position.z)
-      );
-      this.sound.updateAmbient(this.env.isRaining, isBlockLiquid(headBlock), true);
+      const px = Math.floor(this.camera.position.x);
+      const py = Math.floor(this.camera.position.y);
+      const pz = Math.floor(this.camera.position.z);
+      const headBlock = this.world.getBlock(px, py, pz);
+      const terrainH = this.world.getTerrainHeight(px, pz);
+      const isUnderground = py <= terrainH - 7;
+      const nearWater =
+        isBlockLiquid(this.world.getBlock(px + 3, py - 1, pz)) ||
+        isBlockLiquid(this.world.getBlock(px - 3, py - 1, pz)) ||
+        isBlockLiquid(this.world.getBlock(px, py - 1, pz + 3)) ||
+        isBlockLiquid(this.world.getBlock(px, py - 1, pz - 3)) ||
+        isBlockLiquid(this.world.getBlock(px + 5, py - 1, pz)) ||
+        isBlockLiquid(this.world.getBlock(px - 5, py - 1, pz));
+      this.sound.updateAmbient(this.env.isRaining, isBlockLiquid(headBlock), true, {
+        isNight: this.env.isNight(),
+        timeOfDay: this.env.timeOfDay,
+        isUnderground,
+        nearWater,
+      });
 
       this.autoSaveAccum += dt;
       if (this.autoSaveAccum >= 20) {
@@ -3129,7 +3779,12 @@ export class BlockverseEngine {
         this.saveNow(false);
       }
     } else {
-      this.sound.updateAmbient(false, false, false);
+      this.sound.updateAmbient(false, false, false, {
+        isNight: false,
+        timeOfDay: 0.5,
+        isUnderground: false,
+        nearWater: false,
+      });
     }
 
     if (isMenu && this.menuShowcase) {
@@ -3264,7 +3919,8 @@ export class BlockverseEngine {
         this.screen === 'inventory' ||
         this.screen === 'crafting_table' ||
         this.screen === 'furnace' ||
-        this.screen === 'chest'
+        this.screen === 'chest' ||
+        this.screen === 'station'
       ) {
         this.setScreen('playing');
         return;
@@ -3279,7 +3935,8 @@ export class BlockverseEngine {
         this.screen === 'inventory' ||
         this.screen === 'crafting_table' ||
         this.screen === 'furnace' ||
-        this.screen === 'chest'
+        this.screen === 'chest' ||
+        this.screen === 'station'
       ) {
         this.setScreen('playing');
         return;
@@ -3446,6 +4103,7 @@ export class BlockverseEngine {
     this.sound.dispose();
 
     this.atlasTexture.dispose();
+    this.waterTexture.dispose();
     this.crackTextures.forEach((t) => t.dispose());
     this.envMapTex?.dispose();
 
@@ -3460,5 +4118,790 @@ export class BlockverseEngine {
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+  }
+
+  // ==========================================================
+  // UNIFIED CRAFTING & UTILITY STATIONS (ALL 16 STATIONS)
+  // ==========================================================
+
+  private ensureStationAt(posKey: string, type: StationType): StationState | null {
+    const existing = this.stations.get(posKey);
+    if (existing && existing.type === type) return existing;
+    const hash = posKey.split(',').reduce((acc, n) => acc * 31 + (Number(n) | 0), 17);
+    const created = createDefaultStationState(type, Math.abs(hash) + 1);
+    if (created) this.stations.set(posKey, created);
+    return created;
+  }
+
+  private spillStationContents(posKey: string, blockPos: THREE.Vector3) {
+    const st = this.stations.get(posKey);
+    if (!st) return;
+    const dropPos = blockPos.clone().add(new THREE.Vector3(0.5, 0.6, 0.5));
+    const spill = (s: InventorySlot | undefined) => {
+      if (s && s.item && s.count > 0) {
+        this.spawnDroppedItem(cloneSlotData(s), dropPos, 0.3);
+      }
+    };
+    switch (st.type) {
+      case 'furnace':
+      case 'blast_furnace':
+      case 'smoker':
+        spill(st.furnace.input);
+        spill(st.furnace.fuel);
+        spill(st.furnace.output);
+        break;
+      case 'campfire':
+        for (const c of st.slots) spill(c.slot);
+        break;
+      case 'crafter':
+        for (const g of st.crafter.grid) spill(g);
+        spill(st.crafter.output);
+        break;
+      case 'anvil':
+        spill(st.left);
+        spill(st.right);
+        break;
+      case 'grindstone':
+        spill(st.top);
+        spill(st.bottom);
+        break;
+      case 'enchanting_table':
+        spill(st.item);
+        spill(st.lapis);
+        break;
+      case 'loom':
+        spill(st.banner);
+        spill(st.dye);
+        break;
+      case 'brewing_stand':
+        spill(st.brewing.ingredient);
+        spill(st.brewing.fuel);
+        for (const b of st.brewing.bottles) spill(b);
+        break;
+      case 'cartography_table':
+        spill(st.mapSlot);
+        spill(st.extraSlot);
+        break;
+      case 'composter':
+        if (st.hasBoneMeal) spill(createItemSlot('bone_meal', 1));
+        break;
+      default:
+        break;
+    }
+  }
+
+  public countNearbyBookshelves(posKey: string): number {
+    const parts = posKey.split(',').map(Number);
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
+    const [bx, by, bz] = parts;
+    let count = 0;
+    for (let dy = 0; dy <= 1; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;
+          if (this.world.getBlock(bx + dx, by + dy, bz + dz) === BlockType.BOOKSHELF) {
+            count++;
+          }
+        }
+      }
+    }
+    return Math.min(15, count);
+  }
+
+  /** Samples real live terrain biomes and elevations from the active world seed for Cartography maps. */
+  public sampleMapPixels(
+    centerX: number,
+    centerZ: number,
+    scale: number,
+    size = 32
+  ): string[] {
+    const colors: string[] = [];
+    const half = Math.floor(size / 2);
+    const biomePalette: Record<string, [number, number, number]> = {
+      plains: [106, 168, 79],
+      forest: [56, 118, 49],
+      desert: [224, 198, 128],
+      snow: [226, 232, 240],
+      mountains: [120, 128, 138],
+      ocean: [43, 108, 176],
+      jungle: [46, 139, 64],
+      swamp: [79, 109, 71],
+      savanna: [179, 166, 78],
+      mesa: [189, 104, 65],
+    };
+    for (let iz = 0; iz < size; iz++) {
+      for (let ix = 0; ix < size; ix++) {
+        const wx = Math.floor(centerX + (ix - half) * scale);
+        const wz = Math.floor(centerZ + (iz - half) * scale);
+        const h = this.world.getTerrainHeight(wx, wz);
+        if (h <= 62) {
+          const depthShade = Math.max(0.6, Math.min(1.0, 1 - (62 - h) * 0.04));
+          const r = Math.round(35 * depthShade);
+          const g = Math.round(115 * depthShade);
+          const b = Math.round(196 * depthShade);
+          colors.push(`rgb(${r},${g},${b})`);
+        } else {
+          const biome = String(this.world.getBiomeAt(wx, wz));
+          const base = biomePalette[biome] ?? [106, 168, 79];
+          const elevShade = Math.max(0.72, Math.min(1.22, 0.85 + (h - 62) * 0.015));
+          const r = Math.min(255, Math.round(base[0] * elevShade));
+          const g = Math.min(255, Math.round(base[1] * elevShade));
+          const b = Math.min(255, Math.round(base[2] * elevShade));
+          colors.push(`rgb(${r},${g},${b})`);
+        }
+      }
+    }
+    return colors;
+  }
+
+  private getActiveStation(): StationState | null {
+    if (!this.activeStationPos) return null;
+    return this.stations.get(this.activeStationPos) ?? null;
+  }
+
+  private getStationSlotRef(st: StationState, key: string): InventorySlot | null {
+    if (isFurnaceLike(st.type) && (st.type === 'blast_furnace' || st.type === 'smoker')) {
+      if (key === 'furnace_in') return st.furnace.input;
+      if (key === 'furnace_fuel') return st.furnace.fuel;
+      if (key === 'furnace_out') return st.furnace.output;
+    }
+    if (st.type === 'campfire' && key.startsWith('camp_')) {
+      const idx = Number(key.slice(5));
+      return st.slots[idx]?.slot ?? null;
+    }
+    if (st.type === 'crafter') {
+      if (key.startsWith('craft_')) {
+        const sub = key.slice(6);
+        if (sub === 'out') return st.crafter.output;
+        const idx = Number(sub);
+        return st.crafter.grid[idx] ?? null;
+      }
+    }
+    if (st.type === 'anvil') {
+      if (key === 'anvil_left') return st.left;
+      if (key === 'anvil_right') return st.right;
+    }
+    if (st.type === 'grindstone') {
+      if (key === 'grind_top') return st.top;
+      if (key === 'grind_bottom') return st.bottom;
+    }
+    if (st.type === 'enchanting_table') {
+      if (key === 'ench_item') return st.item;
+      if (key === 'ench_lapis') return st.lapis;
+    }
+    if (st.type === 'loom') {
+      if (key === 'loom_banner') return st.banner;
+      if (key === 'loom_dye') return st.dye;
+    }
+    if (st.type === 'brewing_stand') {
+      if (key === 'brew_ing') return st.brewing.ingredient;
+      if (key === 'brew_fuel') return st.brewing.fuel;
+      if (key.startsWith('brew_bot_')) {
+        const idx = Number(key.slice(9));
+        return st.brewing.bottles[idx] ?? null;
+      }
+    }
+    if (st.type === 'cartography_table') {
+      if (key === 'cart_map') return st.mapSlot;
+      if (key === 'cart_extra') return st.extraSlot;
+    }
+    return null;
+  }
+
+  private setStationSlotRef(st: StationState, key: string, next: InventorySlot) {
+    if (st.type === 'blast_furnace' || st.type === 'smoker') {
+      if (key === 'furnace_in') st.furnace.input = next;
+      else if (key === 'furnace_fuel') st.furnace.fuel = next;
+      else if (key === 'furnace_out') st.furnace.output = next;
+    } else if (st.type === 'campfire' && key.startsWith('camp_')) {
+      const idx = Number(key.slice(5));
+      if (st.slots[idx]) {
+        st.slots[idx].slot = next;
+        st.slots[idx].cookProgress = 0;
+      }
+    } else if (st.type === 'crafter' && key.startsWith('craft_')) {
+      const sub = key.slice(6);
+      if (sub === 'out') st.crafter.output = next;
+      else {
+        const idx = Number(sub);
+        if (idx >= 0 && idx < 9) st.crafter.grid[idx] = next;
+      }
+    } else if (st.type === 'anvil') {
+      if (key === 'anvil_left') st.left = next;
+      else if (key === 'anvil_right') st.right = next;
+    } else if (st.type === 'grindstone') {
+      if (key === 'grind_top') st.top = next;
+      else if (key === 'grind_bottom') st.bottom = next;
+    } else if (st.type === 'enchanting_table') {
+      if (key === 'ench_item') st.item = next;
+      else if (key === 'ench_lapis') st.lapis = next;
+    } else if (st.type === 'loom') {
+      if (key === 'loom_banner') st.banner = next;
+      else if (key === 'loom_dye') st.dye = next;
+    } else if (st.type === 'brewing_stand') {
+      if (key === 'brew_ing') st.brewing.ingredient = next;
+      else if (key === 'brew_fuel') st.brewing.fuel = next;
+      else if (key.startsWith('brew_bot_')) {
+        const idx = Number(key.slice(9));
+        if (idx >= 0 && idx < 3) st.brewing.bottles[idx] = next;
+      }
+    } else if (st.type === 'cartography_table') {
+      if (key === 'cart_map') st.mapSlot = next;
+      else if (key === 'cart_extra') st.extraSlot = next;
+    }
+  }
+
+  private validateStationSlotInput(st: StationState, key: string, item: ItemId | null): string | null {
+    if (item === null) return null;
+    if (st.type === 'blast_furnace') {
+      if (key === 'furnace_out') return 'Output slot is take-only';
+      if (key === 'furnace_fuel') return getFuelSeconds(item) > 0 ? null : 'Needs burnable fuel';
+      if (key === 'furnace_in') return findThermalRecipe('blast_furnace', item) ? null : 'Blast Furnace only smelts ores & metals';
+    }
+    if (st.type === 'smoker') {
+      if (key === 'furnace_out') return 'Output slot is take-only';
+      if (key === 'furnace_fuel') return getFuelSeconds(item) > 0 ? null : 'Needs burnable fuel';
+      if (key === 'furnace_in') return findThermalRecipe('smoker', item) ? null : 'Smoker only cooks eligible food';
+    }
+    if (st.type === 'campfire') {
+      return findThermalRecipe('campfire', item) ? null : 'Campfire only cooks raw food';
+    }
+    if (st.type === 'crafter' && key === 'craft_out') return 'Output slot is take-only';
+    if (st.type === 'enchanting_table' && key === 'ench_lapis') {
+      return item === 'lapis_lazuli' ? null : 'Requires Lapis Lazuli';
+    }
+    if (st.type === 'loom') {
+      if (key === 'loom_banner') return item === 'banner' ? null : 'Place a Banner here';
+      if (key === 'loom_dye') return dyeItemToBannerColor(item) ? null : 'Requires dye material (wool, redstone, lapis, etc.)';
+    }
+    if (st.type === 'brewing_stand') {
+      if (key === 'brew_fuel') return isBrewingFuel(item) > 0 ? null : 'Needs Ember Catalyst or Coal';
+      if (key.startsWith('brew_bot_')) {
+        return item === 'water_bottle' || String(item).startsWith('potion_') ? null : 'Place Water Bottles or Potions here';
+      }
+    }
+    return null;
+  }
+
+  public stationPlaceFromPlayer(playerSlotIdx: number, stationKey: string, splitHalf = false): boolean {
+    const st = this.getActiveStation();
+    if (!st) return false;
+    const src = this.inventory[playerSlotIdx];
+    const dst = this.getStationSlotRef(st, stationKey);
+    if (!src || !dst || !src.item || src.count <= 0) return false;
+
+    const err = this.validateStationSlotInput(st, stationKey, src.item);
+    if (err) {
+      this.showToast(err);
+      this.emitHud();
+      return false;
+    }
+
+    // Campfire cooks 1 raw item per position
+    const isCamp = st.type === 'campfire';
+    const isSingleOnly = isCamp || (st.type === 'brewing_stand' && stationKey.startsWith('brew_bot_'));
+    const maxTarget = isSingleOnly ? 1 : (getItemDef(src.item)?.maxStack ?? 64);
+
+    if (dst.item === null) {
+      const amount = isSingleOnly ? 1 : splitHalf && src.count > 1 ? Math.ceil(src.count / 2) : Math.min(maxTarget, src.count);
+      const put = cloneSlotData(src);
+      put.count = amount;
+      this.setStationSlotRef(st, stationKey, put);
+      src.count -= amount;
+      if (src.count <= 0) this.inventory[playerSlotIdx] = emptySlot();
+    } else if (
+      dst.item === src.item &&
+      !isSingleOnly &&
+      !src.enchantments?.length &&
+      !dst.enchantments?.length &&
+      !src.customName &&
+      !dst.customName &&
+      dst.count < maxTarget
+    ) {
+      const want = splitHalf && src.count > 1 ? Math.ceil(src.count / 2) : src.count;
+      const move = Math.min(maxTarget - dst.count, want);
+      dst.count += move;
+      src.count -= move;
+      if (src.count <= 0) this.inventory[playerSlotIdx] = emptySlot();
+    } else {
+      // Swap cleanly
+      const prev = cloneSlotData(dst);
+      const put = cloneSlotData(src);
+      if (isSingleOnly && src.count > 1) {
+        this.showToast('This slot holds 1 item');
+        return false;
+      }
+      this.setStationSlotRef(st, stationKey, put);
+      this.inventory[playerSlotIdx] = prev;
+    }
+
+    this.sound.playClick();
+    this.updateHeldVisual();
+    this.emitHud();
+    return true;
+  }
+
+  public stationTakeToPlayer(stationKey: string): boolean {
+    const st = this.getActiveStation();
+    if (!st) return false;
+    const slot = this.getStationSlotRef(st, stationKey);
+    if (!slot || !slot.item || slot.count <= 0) return false;
+    if (this.addSlotToInventory(cloneSlotData(slot))) {
+      this.setStationSlotRef(st, stationKey, emptySlot());
+      this.sound.playClick();
+      this.updateHeldVisual();
+      this.emitHud();
+      return true;
+    }
+    this.showToast('Inventory is full');
+    return false;
+  }
+
+  public stationSwapInternal(fromKey: string, toKey: string): boolean {
+    if (fromKey === toKey) return false;
+    const st = this.getActiveStation();
+    if (!st) return false;
+    const src = this.getStationSlotRef(st, fromKey);
+    const dst = this.getStationSlotRef(st, toKey);
+    if (!src || !dst || !src.item || src.count <= 0) return false;
+    const err = this.validateStationSlotInput(st, toKey, src.item);
+    if (err) {
+      this.showToast(err);
+      return false;
+    }
+    this.setStationSlotRef(st, fromKey, cloneSlotData(dst));
+    this.setStationSlotRef(st, toKey, cloneSlotData(src));
+    this.sound.playClick();
+    this.emitHud();
+    return true;
+  }
+
+  public selectStonecutterRecipe(playerSlotIdx: number, recipeId: string): boolean {
+    const slot = this.inventory[playerSlotIdx];
+    if (!slot || !slot.item || slot.count <= 0) return false;
+    const recipe = getStonecutterRecipes(slot.item).find((r) => r.id === recipeId);
+    if (!recipe) {
+      this.showToast('Incompatible material');
+      return false;
+    }
+    if (shouldConsumeItem(this.gameMode)) {
+      slot.count -= 1;
+      if (slot.count <= 0) this.inventory[playerSlotIdx] = emptySlot();
+    }
+    this.returnSlotToPlayer(createItemSlot(recipe.output, recipe.count));
+    this.sound.playCraft();
+    this.showToast(`Cut ${recipe.count}× ${recipe.label}`);
+    this.emitHud();
+    return true;
+  }
+
+  public confirmSmithing(templateIdx: number, baseIdx: number, matIdx: number): boolean {
+    const tSlot = this.inventory[templateIdx];
+    const bSlot = this.inventory[baseIdx];
+    const mSlot = this.inventory[matIdx];
+    if (!tSlot?.item || !bSlot?.item || !mSlot?.item) {
+      this.showToast('Fill Template, Base Gear, and Material');
+      return false;
+    }
+    const recipe = findSmithingRecipe(tSlot.item, bSlot.item, mSlot.item);
+    if (!recipe) {
+      this.showToast('Invalid smithing upgrade combination');
+      return false;
+    }
+    const upgraded = createItemSlot(recipe.output, 1);
+    // Preserve enchantments, prior work penalty, custom name, and durability ratio!
+    if (bSlot.enchantments?.length) {
+      upgraded.enchantments = bSlot.enchantments.map((e) => ({ ...e }));
+    }
+    if (bSlot.priorWorkCost) upgraded.priorWorkCost = bSlot.priorWorkCost;
+    if (bSlot.customName) upgraded.customName = bSlot.customName;
+    if (bSlot.maxDurability && bSlot.durability !== undefined && upgraded.maxDurability) {
+      const ratio = Math.max(0.1, bSlot.durability / bSlot.maxDurability);
+      upgraded.durability = Math.max(1, Math.round(upgraded.maxDurability * ratio));
+    }
+
+    if (shouldConsumeItem(this.gameMode)) {
+      tSlot.count -= 1;
+      if (tSlot.count <= 0) this.inventory[templateIdx] = emptySlot();
+      bSlot.count -= 1;
+      if (bSlot.count <= 0) this.inventory[baseIdx] = emptySlot();
+      mSlot.count -= 1;
+      if (mSlot.count <= 0) this.inventory[matIdx] = emptySlot();
+    }
+    this.returnSlotToPlayer(upgraded);
+    this.sound.playCraft();
+    this.showToast(`Upgraded to ${recipe.label}!`);
+    this.emitHud();
+    return true;
+  }
+
+  public toggleCrafterLock(idx: number): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'crafter' || idx < 0 || idx >= 9) return false;
+    st.crafter.locked[idx] = !st.crafter.locked[idx];
+    this.sound.playClick();
+    this.emitHud();
+    return true;
+  }
+
+  private runCrafterOnce(posKey: string, st: Extract<StationState, { type: 'crafter' }>, notify: boolean): boolean {
+    const matched = matchCraftingGrid(st.crafter.grid, 3);
+    if (!matched) {
+      if (notify) this.showToast('No matching 3×3 recipe');
+      return false;
+    }
+    const out = st.crafter.output;
+    if (
+      out.item !== null &&
+      (out.item !== matched.output.item || out.count + matched.output.count > 64)
+    ) {
+      if (notify) this.showToast('Crafter output slot is full');
+      return false;
+    }
+    for (let i = 0; i < 9; i++) {
+      const g = st.crafter.grid[i];
+      if (g.item !== null && g.count > 0) {
+        g.count -= 1;
+        if (g.count <= 0) st.crafter.grid[i] = emptySlot();
+      }
+    }
+    if (out.item === null) {
+      st.crafter.output = createItemSlot(matched.output.item, matched.output.count);
+    } else {
+      out.count += matched.output.count;
+    }
+    if (notify) {
+      this.sound.playCraft();
+      this.showToast(
+        `Crafted ${matched.output.count}× ${getItemDef(matched.output.item)?.name ?? 'Item'}`
+      );
+    }
+    return true;
+  }
+
+  public triggerCrafter(): boolean {
+    const st = this.getActiveStation();
+    if (!st || !this.activeStationPos || st.type !== 'crafter') return false;
+    const ok = this.runCrafterOnce(this.activeStationPos, st, true);
+    this.emitHud();
+    return ok;
+  }
+
+  public confirmAnvil(renameText: string): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'anvil') return false;
+    const res = computeAnvilResult(st.left, st.right, renameText);
+    if (!res.valid) {
+      this.showToast(res.reason ?? 'Invalid anvil operation');
+      return false;
+    }
+    if (this.gameMode === 'survival' && this.level < res.xpCost) {
+      this.showToast(`Needs Level ${res.xpCost}`);
+      return false;
+    }
+    if (this.gameMode === 'survival') {
+      this.level = Math.max(1, this.level - res.xpCost);
+    }
+    st.left = emptySlot();
+    if (res.rightConsumeCount > 0 && st.right.item) {
+      st.right.count -= res.rightConsumeCount;
+      if (st.right.count <= 0) st.right = emptySlot();
+    }
+    this.returnSlotToPlayer(res.output);
+    this.sound.playCraft();
+    this.showToast('Anvil forge complete!');
+    this.emitHud();
+    return true;
+  }
+
+  public confirmGrindstone(): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'grindstone') return false;
+    const res = computeGrindstoneResult(st.top, st.bottom);
+    if (!res.valid) {
+      this.showToast(res.reason ?? 'Invalid grindstone operation');
+      return false;
+    }
+    st.top = emptySlot();
+    st.bottom = emptySlot();
+    this.returnSlotToPlayer(res.output);
+    if (res.xpRefund > 0) this.addXp(res.xpRefund);
+    this.sound.playCraft();
+    this.showToast(res.xpRefund > 0 ? `Disenchanted · +${res.xpRefund} XP` : 'Gear repaired');
+    this.emitHud();
+    return true;
+  }
+
+  public confirmEnchant(offerIndex: number): boolean {
+    const st = this.getActiveStation();
+    if (!st || !this.activeStationPos || st.type !== 'enchanting_table') return false;
+    const shelves = this.countNearbyBookshelves(this.activeStationPos);
+    const offers = generateEnchantOffers(st.seed, shelves, st.item.item);
+    const offer = offers[offerIndex];
+    if (!offer || !st.item.item) {
+      this.showToast('Select a valid enchantment offer');
+      return false;
+    }
+    if (st.item.enchantments && st.item.enchantments.length > 0 && st.item.item !== 'enchanted_book') {
+      this.showToast('Item is already enchanted');
+      return false;
+    }
+    if (this.gameMode === 'survival') {
+      if (this.level < offer.xpLevelCost) {
+        this.showToast(`Needs Level ${offer.xpLevelCost}`);
+        return false;
+      }
+      if (st.lapis.item !== 'lapis_lazuli' || st.lapis.count < offer.lapisCost) {
+        this.showToast(`Needs ${offer.lapisCost} Lapis Lazuli`);
+        return false;
+      }
+      this.level = Math.max(1, this.level - (offerIndex + 1));
+      st.lapis.count -= offer.lapisCost;
+      if (st.lapis.count <= 0) st.lapis = emptySlot();
+    }
+    const nextEnch = [
+      { id: offer.id, level: offer.level },
+      ...(offer.extraEnchants ?? []),
+    ];
+    st.item.enchantments = nextEnch;
+    st.seed = (st.seed * 1664525 + 1013904223) >>> 0 || 1;
+    this.sound.playCraft();
+    this.showToast('Item enchanted!');
+    this.emitHud();
+    return true;
+  }
+
+  public confirmLoom(pattern: BannerPatternId, color: BannerColorId): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'loom') return false;
+    if (st.banner.item !== 'banner') {
+      this.showToast('Place a Banner in the Banner slot');
+      return false;
+    }
+    const dyeColor = dyeItemToBannerColor(st.dye.item);
+    const useColor = dyeColor ?? color;
+    if (!dyeColor && this.gameMode === 'survival') {
+      this.showToast('Add a dye item (wool, redstone, lapis, etc.)');
+      return false;
+    }
+    const existing = st.banner.bannerData ?? { baseColor: 'white', layers: [] };
+    if (existing.layers.length >= 6) {
+      this.showToast('Banner has maximum 6 pattern layers');
+      return false;
+    }
+    st.banner.bannerData = {
+      baseColor: existing.baseColor,
+      layers: [...existing.layers, { pattern, color: useColor }],
+    };
+    if (shouldConsumeItem(this.gameMode) && st.dye.item) {
+      st.dye.count -= 1;
+      if (st.dye.count <= 0) st.dye = emptySlot();
+    }
+    this.sound.playCraft();
+    this.showToast('Banner pattern woven');
+    this.emitHud();
+    return true;
+  }
+
+  public cartographyAction(action: 'create' | 'copy' | 'zoom' | 'lock'): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'cartography_table') return false;
+    const cx = Math.floor(this.playerPos.x);
+    const cz = Math.floor(this.playerPos.z);
+
+    if (action === 'create') {
+      if (st.mapSlot.item !== 'world_map') {
+        this.showToast('Place a World Map in the map slot');
+        return false;
+      }
+      st.mapSlot.mapData = {
+        id: Math.abs((cx * 73856093) ^ (cz * 19349663) ^ (Date.now() % 100000)),
+        centerX: cx,
+        centerZ: cz,
+        scale: 1,
+        locked: false,
+      };
+      this.sound.playCraft();
+      this.showToast('Mapped live terrain around you');
+      this.emitHud();
+      return true;
+    }
+
+    if (st.mapSlot.item !== 'world_map' || !st.mapSlot.mapData) {
+      this.showToast('Place an initialized World Map first');
+      return false;
+    }
+
+    if (action === 'copy') {
+      const copy = cloneSlotData(st.mapSlot);
+      copy.count = 1;
+      this.returnSlotToPlayer(copy);
+      this.sound.playCraft();
+      this.showToast('Duplicated World Map');
+      this.emitHud();
+      return true;
+    }
+
+    if (action === 'zoom') {
+      if (st.mapSlot.mapData.locked) {
+        this.showToast('Locked maps cannot be zoomed');
+        return false;
+      }
+      if (st.mapSlot.mapData.scale >= 4) {
+        this.showToast('Already at maximum zoom scale (1:4)');
+        return false;
+      }
+      const nextScale: 1 | 2 | 4 = st.mapSlot.mapData.scale === 1 ? 2 : 4;
+      st.mapSlot.mapData = {
+        ...st.mapSlot.mapData,
+        scale: nextScale,
+      };
+      this.sound.playCraft();
+      this.showToast(`Map zoomed out (1:${nextScale})`);
+      this.emitHud();
+      return true;
+    }
+
+    if (action === 'lock') {
+      if (st.mapSlot.mapData.locked) {
+        this.showToast('Map is already locked');
+        return false;
+      }
+      st.mapSlot.mapData = { ...st.mapSlot.mapData, locked: true };
+      this.sound.playCraft();
+      this.showToast('Map permanently locked');
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  public composterAddItem(playerSlotIdx: number): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'composter') return false;
+    if (st.hasBoneMeal) {
+      this.showToast('Collect Bone Meal first');
+      return false;
+    }
+    const slot = this.inventory[playerSlotIdx];
+    if (!slot || !slot.item || slot.count <= 0) return false;
+    const chance = getCompostChance(slot.item);
+    if (chance <= 0) {
+      this.showToast('Not compostable');
+      return false;
+    }
+    if (shouldConsumeItem(this.gameMode)) {
+      slot.count -= 1;
+      if (slot.count <= 0) this.inventory[playerSlotIdx] = emptySlot();
+    }
+    const inc = chance >= 0.8 ? 2 : 1;
+    st.fillLevel = Math.min(8, st.fillLevel + inc);
+    if (st.fillLevel >= 8) {
+      st.fillLevel = 8;
+      st.hasBoneMeal = true;
+      this.showToast('Composter ready! Collect Bone Meal');
+    } else {
+      this.showToast(`Compost level ${st.fillLevel}/8`);
+    }
+    this.sound.playClick();
+    this.emitHud();
+    return true;
+  }
+
+  public composterCollect(): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'composter' || !st.hasBoneMeal) return false;
+    st.fillLevel = 0;
+    st.hasBoneMeal = false;
+    this.returnSlotToPlayer(createItemSlot('bone_meal', 1));
+    this.sound.playCraft();
+    this.showToast('Collected Bone Meal');
+    this.emitHud();
+    return true;
+  }
+
+  public cauldronAction(action: 'fill_bucket' | 'empty_bucket' | 'fill_bottle' | 'empty_bottle'): boolean {
+    const st = this.getActiveStation();
+    if (!st || st.type !== 'cauldron') return false;
+
+    const findInv = (id: ItemId) => this.inventory.findIndex((s) => s.item === id && s.count > 0);
+
+    if (action === 'fill_bucket') {
+      if (st.level >= 3) {
+        this.showToast('Cauldron is already full (3/3)');
+        return false;
+      }
+      if (this.gameMode === 'survival' && findInv('water_bucket') < 0) {
+        this.showToast('Need a Water Bucket');
+        return false;
+      }
+      st.liquid = 'water';
+      st.level = 3;
+      this.sound.playFootstep('water');
+      this.showToast('Filled Cauldron (3/3)');
+      this.emitHud();
+      return true;
+    }
+    if (action === 'empty_bucket') {
+      if (st.level < 3) {
+        this.showToast('Need a full Cauldron (3/3) to scoop');
+        return false;
+      }
+      st.level = 0;
+      st.liquid = 'empty';
+      this.returnSlotToPlayer(createItemSlot('water_bucket', 1));
+      this.sound.playFootstep('water');
+      this.showToast('Collected Water Bucket');
+      this.emitHud();
+      return true;
+    }
+    if (action === 'fill_bottle') {
+      if (st.level <= 0 || st.liquid !== 'water') {
+        this.showToast('Cauldron is empty');
+        return false;
+      }
+      const idx = findInv('glass_bottle');
+      if (this.gameMode === 'survival' && idx < 0) {
+        this.showToast('Need a Glass Bottle');
+        return false;
+      }
+      if (shouldConsumeItem(this.gameMode) && idx >= 0) {
+        this.inventory[idx].count -= 1;
+        if (this.inventory[idx].count <= 0) this.inventory[idx] = emptySlot();
+      }
+      st.level -= 1;
+      if (st.level <= 0) {
+        st.level = 0;
+        st.liquid = 'empty';
+      }
+      this.returnSlotToPlayer(createItemSlot('water_bottle', 1));
+      this.sound.playFootstep('water');
+      this.showToast('Filled Water Bottle');
+      this.emitHud();
+      return true;
+    }
+    if (action === 'empty_bottle') {
+      if (st.level >= 3) {
+        this.showToast('Cauldron is already full (3/3)');
+        return false;
+      }
+      const idx = findInv('water_bottle');
+      if (this.gameMode === 'survival' && idx < 0) {
+        this.showToast('Need a Water Bottle');
+        return false;
+      }
+      if (shouldConsumeItem(this.gameMode) && idx >= 0) {
+        this.inventory[idx].count -= 1;
+        if (this.inventory[idx].count <= 0) this.inventory[idx] = emptySlot();
+      }
+      st.liquid = 'water';
+      st.level += 1;
+      this.returnSlotToPlayer(createItemSlot('glass_bottle', 1));
+      this.sound.playFootstep('water');
+      this.showToast(`Poured into Cauldron (${st.level}/3)`);
+      this.emitHud();
+      return true;
+    }
+    return false;
   }
 }

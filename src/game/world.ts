@@ -5,8 +5,9 @@ import { getTileUVs } from './textures';
 import { BiomeType, BlockType } from './types';
 
 export const CHUNK_SIZE = 16;
-export const CHUNK_HEIGHT = 64;
-export const WATER_LEVEL = 14;
+export const DEPTH_SHIFT = 48; // Raises surface +48 blocks for deep multi-layer underground exploration
+export const CHUNK_HEIGHT = 128;
+export const WATER_LEVEL = 14 + DEPTH_SHIFT; // 62 — yields ~62–76 blocks of playable underground above bedrock
 
 export interface VoxelRaycastHit {
   hit: boolean;
@@ -144,36 +145,57 @@ export class VoxelWorld {
   public readonly group = new THREE.Group();
   private opaqueMaterial: THREE.MeshStandardMaterial;
   private waterMaterial: THREE.MeshStandardMaterial;
+  private waterTexture: THREE.CanvasTexture;
+  private waterColorDay = new THREE.Color('#c9ecff');
+  private waterColorDusk = new THREE.Color('#ffcca6');
+  private waterColorNight = new THREE.Color('#1e3d6e');
+  private waterColorRain = new THREE.Color('#647f99');
   private castShadows = true;
+  private aoStrength = 0.2;
+  private foliageDetail = true;
+  private waterReflections = true;
+  private animatedWater = true;
+  private waterBaseOpacity = 0.76;
+  private customFoliageTint: THREE.Color | null = null;
+  private addonStructures: Array<{
+    id: string;
+    biomes: BiomeType[];
+    rarity: number;
+    blocks: Array<{ dx: number; dy: number; dz: number; block: BlockType }>;
+  }> = [];
 
   constructor(
     seed: number,
     atlasTexture: THREE.CanvasTexture,
     castShadows: boolean,
-    initialModified?: Array<[string, number]>
+    initialModified?: Array<[string, number]>,
+    waterTexture?: THREE.CanvasTexture
   ) {
     this.seed = seed;
     this.castShadows = castShadows;
     this.noise = new SeededNoise(seed);
     this.biomeNoise = new SeededNoise(seed + 7919);
     this.caveNoise = new SeededNoise(seed + 31337);
+    this.waterTexture = waterTexture ?? atlasTexture;
 
     this.opaqueMaterial = new THREE.MeshStandardMaterial({
       map: atlasTexture,
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.04,
+      roughness: 0.86,
+      metalness: 0.05,
+      envMapIntensity: 0.35,
       alphaTest: 0.12,
       side: THREE.FrontSide,
     });
 
     this.waterMaterial = new THREE.MeshStandardMaterial({
-      map: atlasTexture,
+      map: this.waterTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.78,
-      roughness: 0.14,
-      metalness: 0.22,
+      opacity: 0.76,
+      roughness: 0.11,
+      metalness: 0.28,
+      envMapIntensity: 0.95,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -190,11 +212,90 @@ export class VoxelWorld {
     }
   }
 
-  public updateWater(elapsedSec: number) {
-    // Subtle shimmering sheen on translucent voxel water without heavy shader overhead
-    const pulse = Math.sin(elapsedSec * 2.1);
-    this.waterMaterial.opacity = 0.75 + pulse * 0.04;
-    this.waterMaterial.roughness = 0.14 + Math.cos(elapsedSec * 1.6) * 0.04;
+  public setWaterTexture(tex: THREE.CanvasTexture) {
+    this.waterTexture = tex;
+    this.waterMaterial.map = tex;
+    this.waterMaterial.needsUpdate = true;
+  }
+
+  public setGraphicsOptions(opts: {
+    aoStrength: number;
+    foliageDetail: boolean;
+    waterReflections: boolean;
+    animatedWater: boolean;
+    waterOpacity: number;
+    envMapIntensity: number;
+  }) {
+    const aoChanged = Math.abs(this.aoStrength - opts.aoStrength) > 0.015;
+    const foliageChanged = this.foliageDetail !== opts.foliageDetail;
+    this.aoStrength = opts.aoStrength;
+    this.foliageDetail = opts.foliageDetail;
+    this.waterReflections = opts.waterReflections;
+    this.animatedWater = opts.animatedWater;
+    this.waterBaseOpacity = opts.waterOpacity;
+    this.opaqueMaterial.envMapIntensity = opts.envMapIntensity * 0.42;
+    this.waterMaterial.envMapIntensity = opts.waterReflections ? opts.envMapIntensity * 1.15 : 0.1;
+    this.waterMaterial.metalness = opts.waterReflections ? 0.34 : 0.05;
+    this.waterMaterial.roughness = opts.waterReflections ? 0.1 : 0.38;
+    if (aoChanged || foliageChanged) {
+      for (const chunk of this.chunks.values()) {
+        chunk.dirty = true;
+      }
+    }
+  }
+
+  public setFoliageTint(hex?: string | null) {
+    if (hex && /^#[0-9a-fA-F]{6}$/.test(hex)) {
+      this.customFoliageTint = new THREE.Color(hex);
+    } else {
+      this.customFoliageTint = null;
+    }
+    for (const chunk of this.chunks.values()) {
+      chunk.dirty = true;
+    }
+  }
+
+  public setAddonStructures(
+    structures: Array<{
+      id: string;
+      biomes: BiomeType[];
+      rarity: number;
+      blocks: Array<{ dx: number; dy: number; dz: number; block: BlockType }>;
+    }>
+  ) {
+    this.addonStructures = structures;
+  }
+
+  public updateWater(
+    elapsedSec: number,
+    dayFactor = 1,
+    isRaining = false,
+    sunColor?: THREE.Color
+  ) {
+    const pulse = Math.sin(elapsedSec * 2.0);
+    // Smooth flowing UV offset scroll on seamless dedicated water texture
+    if (this.animatedWater && this.waterTexture.wrapS === THREE.RepeatWrapping) {
+      this.waterTexture.offset.x = (elapsedSec * 0.042) % 1;
+      this.waterTexture.offset.y = (elapsedSec * 0.026 + Math.sin(elapsedSec * 0.55) * 0.015) % 1;
+    }
+
+    this.waterMaterial.opacity =
+      this.waterBaseOpacity + (this.animatedWater ? pulse * 0.035 : 0);
+    if (this.waterReflections) {
+      this.waterMaterial.roughness = 0.09 + Math.cos(elapsedSec * 1.45) * 0.035;
+      // Reflect warm dawn/dusk sunlight and cool night sky smoothly
+      this.waterMaterial.color
+        .copy(this.waterColorNight)
+        .lerp(this.waterColorDay, dayFactor);
+      if (sunColor && dayFactor > 0.12 && dayFactor < 0.85) {
+        this.waterMaterial.color.lerp(this.waterColorDusk, 0.28);
+      }
+      if (isRaining) {
+        this.waterMaterial.color.lerp(this.waterColorRain, 0.45);
+      }
+    } else {
+      this.waterMaterial.color.set('#b8e2ff');
+    }
   }
 
   public setShadowsEnabled(enabled: boolean) {
@@ -261,8 +362,8 @@ export class VoxelWorld {
       riverCarve = t * t * 11;
     }
 
-    let h = 18 + base * 11 + detail + mountainBoost - riverCarve;
-    h = Math.max(4, Math.min(CHUNK_HEIGHT - 12, Math.floor(h)));
+    let h = 18 + DEPTH_SHIFT + base * 11 + detail + mountainBoost - riverCarve;
+    h = Math.max(WATER_LEVEL - 10, Math.min(CHUNK_HEIGHT - 16, Math.floor(h)));
     return h;
   }
 
@@ -297,9 +398,8 @@ export class VoxelWorld {
     );
   }
 
-  public isStandingSpaceClear(wx: number, wy: number, wz: number): boolean {
-    if (wy < 2 || wy + 2 >= CHUNK_HEIGHT) return false;
-    const hw = 0.34;
+  public isStandingSpaceClear(wx: number, wy: number, wz: number, hw = 0.28): boolean {
+    if (wy < 1 || wy + 2 >= CHUNK_HEIGHT) return false;
     const minX = Math.floor(wx - hw);
     const maxX = Math.floor(wx + hw);
     const minZ = Math.floor(wz - hw);
@@ -318,27 +418,36 @@ export class VoxelWorld {
     return true;
   }
 
-  public findSafeStandingY(wx: number, wz: number, preferY?: number): number | null {
+  public findSafeStandingY(
+    wx: number,
+    wz: number,
+    preferY?: number,
+    allowSurfaceFallback = true
+  ): number | null {
     const ix = Math.floor(wx);
     const iz = Math.floor(wz);
     this.ensureChunkLoadedAt(ix, iz);
 
-    // If a preferred Y is provided (e.g. loaded save), search slightly upward first to preserve underground bases
+    // If a preferred Y is provided (e.g. underground mine/base), search strictly nearby first
     if (preferY !== undefined) {
-      const baseY = Math.max(2, Math.min(CHUNK_HEIGHT - 3, Math.floor(preferY)));
-      for (let dy = 0; dy <= 8; dy++) {
+      const baseY = Math.max(1, Math.min(CHUNK_HEIGHT - 3, Math.floor(preferY)));
+      const maxRise = allowSurfaceFallback ? 8 : 3;
+      for (let dy = 0; dy <= maxRise; dy++) {
         const y = baseY + dy;
         const below = this.getBlock(ix, y - 1, iz);
-        if (this.isSafeGroundBlock(below) && this.isStandingSpaceClear(wx, y, wz)) {
+        if (this.isSafeGroundBlock(below) && this.isStandingSpaceClear(wx, y, wz, 0.28)) {
           return y + 0.02;
         }
+      }
+      if (!allowSurfaceFallback) {
+        return null;
       }
     }
 
     // Otherwise scan from sky down to find open natural ground (ignoring tree canopies!)
     for (let y = CHUNK_HEIGHT - 3; y >= WATER_LEVEL + 1; y--) {
       const b = this.getBlock(ix, y - 1, iz);
-      if (this.isSafeGroundBlock(b) && this.isStandingSpaceClear(wx, y, wz)) {
+      if (this.isSafeGroundBlock(b) && this.isStandingSpaceClear(wx, y, wz, 0.28)) {
         return y + 0.02;
       }
     }
@@ -359,7 +468,7 @@ export class VoxelWorld {
         const safeY = this.findSafeStandingY(wx, wz);
         if (safeY === null) continue;
         const gy = Math.floor(safeY) - 1;
-        if (gy < WATER_LEVEL + 1 || gy > 36) continue;
+        if (gy < WATER_LEVEL + 1 || gy > 36 + DEPTH_SHIFT) continue;
 
         const groundBlock = this.getBlock(ix, gy, iz);
         // Check that immediate cardinal neighbors aren't sheer cliffs or water pits
@@ -397,7 +506,7 @@ export class VoxelWorld {
         const wx = Math.round(Math.cos((angle * Math.PI) / 4) * r);
         const wz = Math.round(Math.sin((angle * Math.PI) / 4) * r);
         const h = this.getTerrainHeight(wx, wz);
-        if (h >= WATER_LEVEL + 2 && h <= 34) {
+        if (h >= WATER_LEVEL + 2 && h <= 34 + DEPTH_SHIFT) {
           return new THREE.Vector3(wx + 0.5, h + 1.05, wz + 0.5);
         }
       }
@@ -428,11 +537,12 @@ export class VoxelWorld {
           let block = BlockType.AIR;
 
           if (y === 0) {
+            // Bedrock strictly at the bottom boundary of the world
             block = BlockType.BEDROCK;
           } else if (y <= h) {
             if (y === h) {
-              const snowLine = 32 + Math.floor(this.noise.noise2D(wx * 0.08, wz * 0.08) * 3);
-              const rockyLine = 26 + Math.floor(this.noise.noise2D(wx * 0.07 + 40, wz * 0.07) * 2.5);
+              const snowLine = 32 + DEPTH_SHIFT + Math.floor(this.noise.noise2D(wx * 0.08, wz * 0.08) * 3);
+              const rockyLine = 26 + DEPTH_SHIFT + Math.floor(this.noise.noise2D(wx * 0.07 + 40, wz * 0.07) * 2.5);
               if (h <= WATER_LEVEL - 1) {
                 block = this.noise.hash2D(wx, wz) > 0.65 ? BlockType.CLAY : BlockType.GRAVEL;
               } else if (h <= WATER_LEVEL + 1 && biome !== 'Mountains' && biome !== 'Snowy Peaks') {
@@ -449,50 +559,98 @@ export class VoxelWorld {
             } else if (y >= h - 3) {
               if (biome === 'Desert' || h <= WATER_LEVEL + 1) {
                 block = BlockType.SAND;
-              } else if (biome === 'Mountains' && h >= 27) {
+              } else if (biome === 'Mountains' && h >= 27 + DEPTH_SHIFT) {
                 block = BlockType.STONE;
               } else {
                 block = BlockType.DIRT;
               }
             } else {
-              // Stone variants + 6-tier ore veins
+              // Multi-layer underground geology with distinct strata + 6-tier ore veins
               block = BlockType.STONE;
+              const strataN = this.caveNoise.noise3D(wx * 0.07 - 30, y * 0.11, wz * 0.07 + 30);
               const oreN = this.caveNoise.noise3D(wx * 0.16, y * 0.16, wz * 0.16);
               const deepN = this.caveNoise.noise3D(wx * 0.22 + 50, y * 0.22, wz * 0.22);
               const gemN = this.caveNoise.noise3D(wx * 0.27 - 90, y * 0.27 + 40, wz * 0.27);
 
-              if (y <= 6 && gemN > 0.59) {
-                block = BlockType.CRYSTAL_ORE;
-              } else if (y <= 11 && gemN < -0.54) {
-                block = BlockType.DIAMOND_ORE;
-              } else if (y <= 14 && biome === 'Mountains' && deepN < -0.56) {
-                block = BlockType.EMERALD_ORE;
-              } else if (y <= 13 && deepN > 0.54) {
-                block = BlockType.GOLD_ORE;
-              } else if (y <= 15 && oreN > 0.56) {
-                block = BlockType.REDSTONE_ORE;
-              } else if (y <= 18 && gemN > 0.53) {
-                block = BlockType.LAPIS_ORE;
-              } else if (y < 22 && oreN < -0.47) {
-                block = BlockType.IRON_ORE;
-              } else if (y < 28 && deepN > 0.48) {
-                block = BlockType.COPPER_ORE;
-              } else if (y < 32 && oreN > 0.43) {
-                block = BlockType.COAL_ORE;
-              } else if (oreN < -0.34 && oreN > -0.4) {
-                block = BlockType.GRANITE;
-              } else if (deepN < -0.38 && deepN > -0.44) {
-                block = BlockType.DIORITE;
-              } else if (gemN < -0.35 && gemN > -0.41) {
-                block = BlockType.ANDESITE;
+              if (y <= 20) {
+                // Deep core stratum: richer rare ores, obsidian veins, and dark volcanic/granite rock bands
+                if (y <= 14 && gemN > 0.56) {
+                  block = BlockType.CRYSTAL_ORE;
+                } else if (y <= 18 && gemN < -0.52) {
+                  block = BlockType.DIAMOND_ORE;
+                } else if (biome === 'Mountains' && deepN < -0.55) {
+                  block = BlockType.EMERALD_ORE;
+                } else if (deepN > 0.52) {
+                  block = BlockType.GOLD_ORE;
+                } else if (oreN > 0.53) {
+                  block = BlockType.REDSTONE_ORE;
+                } else if (gemN > 0.51) {
+                  block = BlockType.LAPIS_ORE;
+                } else if (y <= 10 && strataN > 0.52) {
+                  block = BlockType.OBSIDIAN;
+                } else if (strataN < -0.28) {
+                  block = BlockType.ANDESITE;
+                } else if (strataN > 0.34) {
+                  block = BlockType.GRANITE;
+                } else if (oreN < -0.49) {
+                  block = BlockType.IRON_ORE;
+                }
+              } else if (y <= 44) {
+                // Mid cavern stratum: broad granite/diorite/andesite layers + rich metal & gem ores
+                if (y <= 26 && gemN < -0.56) {
+                  block = BlockType.DIAMOND_ORE;
+                } else if (y <= 34 && biome === 'Mountains' && deepN < -0.57) {
+                  block = BlockType.EMERALD_ORE;
+                } else if (y <= 36 && deepN > 0.54) {
+                  block = BlockType.GOLD_ORE;
+                } else if (y <= 38 && oreN > 0.54) {
+                  block = BlockType.REDSTONE_ORE;
+                } else if (y <= 42 && gemN > 0.52) {
+                  block = BlockType.LAPIS_ORE;
+                } else if (oreN < -0.46) {
+                  block = BlockType.IRON_ORE;
+                } else if (deepN > 0.47) {
+                  block = BlockType.COPPER_ORE;
+                } else if (strataN < -0.34) {
+                  block = BlockType.DIORITE;
+                } else if (strataN > 0.36) {
+                  block = BlockType.GRANITE;
+                } else if (gemN < -0.36 && gemN > -0.43) {
+                  block = BlockType.ANDESITE;
+                }
+              } else {
+                // Upper underground stratum: stone, coal/copper/iron veins, dirt/gravel/clay pockets
+                if (oreN < -0.47) {
+                  block = BlockType.IRON_ORE;
+                } else if (deepN > 0.47) {
+                  block = BlockType.COPPER_ORE;
+                } else if (oreN > 0.41) {
+                  block = BlockType.COAL_ORE;
+                } else if (strataN > 0.44 && y >= h - 14) {
+                  block = BlockType.GRAVEL;
+                } else if (strataN < -0.46 && y >= h - 12) {
+                  block = BlockType.DIRT;
+                } else if (biome === 'River' && y >= h - 9 && deepN < -0.38) {
+                  block = BlockType.CLAY;
+                } else if (oreN < -0.34 && oreN > -0.4) {
+                  block = BlockType.GRANITE;
+                } else if (deepN < -0.38 && deepN > -0.44) {
+                  block = BlockType.DIORITE;
+                } else if (gemN < -0.35 && gemN > -0.41) {
+                  block = BlockType.ANDESITE;
+                }
               }
             }
 
-            // Underground 3D Caves (preserve water bed and bedrock)
-            if (y > 2 && y < h - 2 && y < WATER_LEVEL + 8) {
-              const c1 = this.caveNoise.noise3D(wx * 0.055, y * 0.075, wz * 0.055);
-              const c2 = this.caveNoise.noise3D((wx + 120) * 0.06, y * 0.08, (wz - 80) * 0.06);
-              if (Math.abs(c1) < 0.095 && Math.abs(c2) < 0.12) {
+            // Deep multi-level 3D cave network (keeps bedrock at y=0 and safety rock layer at y=1..2 intact)
+            if (y > 2 && y < h - 2 && y < WATER_LEVEL + 10) {
+              const c1 = this.caveNoise.noise3D(wx * 0.048, y * 0.068, wz * 0.048);
+              const c2 = this.caveNoise.noise3D((wx + 120) * 0.055, y * 0.072, (wz - 80) * 0.055);
+              // Balanced cave density: mostly solid multi-layer stone with winding deep caverns
+              const caveWidth = y < 32 ? 0.068 : 0.056;
+              const caveHeight = y < 32 ? 0.088 : 0.075;
+              const isRiverColumn = biome === 'River' && y > h - 6;
+              if (!isRiverColumn && Math.abs(c1) < caveWidth && Math.abs(c2) < caveHeight) {
                 block = BlockType.AIR;
               }
             }
@@ -574,6 +732,46 @@ export class VoxelWorld {
         ) {
           // Occasional wild Pumpkin or Melon patch
           blocks[VoxelWorld.index(lx, h + 1, lz)] = r < 0.002 ? BlockType.PUMPKIN : BlockType.MELON;
+        }
+      }
+    }
+
+    // 2b. Optional Add-on surface structures (safe interior placement, never touches saved blocks)
+    if (this.addonStructures.length > 0) {
+      const lx = 7;
+      const lz = 7;
+      const h = heights[lz * CHUNK_SIZE + lx];
+      const biome = biomes[lz * CHUNK_SIZE + lx];
+      if (h > WATER_LEVEL + 1 && h < CHUNK_HEIGHT - 16) {
+        const structHash = this.noise.hash2D(cx * 31 + 17, cz * 47 - 23);
+        for (let i = 0; i < this.addonStructures.length; i++) {
+          const st = this.addonStructures[i];
+          if (st.biomes.length > 0 && !st.biomes.includes(biome)) continue;
+          const threshold = 1 - Math.max(0.01, Math.min(0.25, st.rarity));
+          const roll = (structHash + i * 0.173) % 1;
+          if (roll > threshold) {
+            for (const part of st.blocks) {
+              const tx = lx + part.dx;
+              const ty = h + part.dy;
+              const tz = lz + part.dz;
+              if (
+                tx >= 0 && tx < CHUNK_SIZE &&
+                tz >= 0 && tz < CHUNK_SIZE &&
+                ty > 1 && ty < CHUNK_HEIGHT - 1
+              ) {
+                blocks[VoxelWorld.index(tx, ty, tz)] = part.block;
+                if (BLOCK_DEFS[part.block]?.lightEmit) {
+                  const wx = baseX + tx;
+                  const wz = baseZ + tz;
+                  this.torchPositions.set(
+                    VoxelWorld.blockKey(wx, ty, wz),
+                    new THREE.Vector3(wx + 0.5, ty + 0.75, wz + 0.5)
+                  );
+                }
+              }
+            }
+            break;
+          }
         }
       }
     }
@@ -743,15 +941,26 @@ export class VoxelWorld {
               if (neighbor === BlockType.WATER) continue;
               if (neighbor !== BlockType.AIR && face.dir[1] <= 0) continue;
 
-              const [u0, v0, u1, v1] = getTileUVs(def.tiles[face.slot]);
+              const useDedicatedWater = this.waterTexture !== this.opaqueMaterial.map;
+              const [u0, v0, u1, v1] = useDedicatedWater
+                ? [0, 0, 1, 1]
+                : getTileUVs(def.tiles[face.slot]);
               const yOffset = face.dir[1] === 1 ? -0.12 : 0;
               for (let c = 0; c < 4; c++) {
                 const corner = face.corners[c];
                 const cy = corner[1] === 1 ? y + 1 + yOffset : y;
                 wPos.push(lx + corner[0], cy, lz + corner[2]);
                 wNorm.push(face.dir[0], face.dir[1], face.dir[2]);
-                const cu = face.uvs[c][0] === 0 ? u0 : u1;
-                const cv = face.uvs[c][1] === 0 ? v0 : v1;
+                const cu = useDedicatedWater
+                  ? face.uvs[c][0]
+                  : face.uvs[c][0] === 0
+                    ? u0
+                    : u1;
+                const cv = useDedicatedWater
+                  ? face.uvs[c][1]
+                  : face.uvs[c][1] === 0
+                    ? v0
+                    : v1;
                 wUv.push(cu, cv);
                 wCol.push(face.shade, face.shade, face.shade);
               }
@@ -799,7 +1008,7 @@ export class VoxelWorld {
                       : 0;
 
                 const occ = s1 + s2 + cr; // 0..3
-                aoValues[c] = 1 - occ * 0.19;
+                aoValues[c] = Math.max(0.32, 1 - occ * this.aoStrength);
 
                 oPos.push(lx + corner[0], y + corner[1], lz + corner[2]);
                 oNorm.push(face.dir[0], face.dir[1], face.dir[2]);
@@ -811,9 +1020,17 @@ export class VoxelWorld {
                 // Natural vibrant biome tint on grass top and canopy leaves
                 if ((type === BlockType.GRASS && face.slot === 'top') || type === BlockType.LEAVES) {
                   const moist = this.biomeNoise.fbm2D((wx + 500) * 0.0045, (wz - 500) * 0.0045, 2);
-                  const tintR = THREE.MathUtils.clamp(0.98 - moist * 0.12, 0.88, 1.07);
-                  const tintG = THREE.MathUtils.clamp(1.03 + moist * 0.08, 0.96, 1.1);
-                  const tintB = THREE.MathUtils.clamp(0.95 - moist * 0.05, 0.89, 1.02);
+                  const variation = this.foliageDetail
+                    ? Math.sin(wx * 0.37 + wz * 0.53) * 0.03
+                    : 0;
+                  let tintR = THREE.MathUtils.clamp(0.98 - moist * 0.12 + variation, 0.86, 1.09);
+                  let tintG = THREE.MathUtils.clamp(1.04 + moist * 0.09 + variation, 0.95, 1.13);
+                  let tintB = THREE.MathUtils.clamp(0.94 - moist * 0.06, 0.87, 1.03);
+                  if (this.customFoliageTint) {
+                    tintR = tintR * 0.45 + this.customFoliageTint.r * 0.72;
+                    tintG = tintG * 0.45 + this.customFoliageTint.g * 0.72;
+                    tintB = tintB * 0.45 + this.customFoliageTint.b * 0.72;
+                  }
                   oCol.push(light * tintR, light * tintG, light * tintB);
                 } else {
                   oCol.push(light, light, light);

@@ -26,6 +26,7 @@ import {
   shouldClearSpiderDaytimeAggro,
   SPIDER_RETALIATION_SECONDS,
 } from './mobs/spiderRules';
+import { AddonMobDef } from './addons';
 import { shouldMobTargetPlayer } from './gameModeRules';
 import { BiomeType, BlockType, GameMode, GraphicsQuality, ItemId } from './types';
 import { CHUNK_HEIGHT, VoxelWorld } from './world';
@@ -161,6 +162,8 @@ export class CreatureManager {
   private shadowsEnabled = true;
   private quality: GraphicsQuality = 'medium';
   private mountedHorseId: number | null = null;
+  private addonMobs: AddonMobDef[] = [];
+  private addonWalkSpeedMult = 1.0;
 
   private sharedArrowShaftGeo = new THREE.BoxGeometry(0.05, 0.05, 0.62);
   private sharedArrowTipGeo = new THREE.BoxGeometry(0.08, 0.08, 0.14);
@@ -168,6 +171,14 @@ export class CreatureManager {
 
   public setQuality(quality: GraphicsQuality) {
     this.quality = quality;
+  }
+
+  public setAddonMobs(mobs: AddonMobDef[]) {
+    this.addonMobs = mobs;
+  }
+
+  public setAddonAnimMultipliers(walkSpeedMult: number) {
+    this.addonWalkSpeedMult = Math.max(0.7, Math.min(1.6, walkSpeedMult || 1));
   }
 
   public getQualityCap(): { total: number; passive: number; hostile: number } {
@@ -1101,7 +1112,7 @@ export class CreatureManager {
       const c = this.creatures[i];
       if (c.id === this.mountedHorseId) continue; // Driven by updateMountedHorse
 
-      c.animTime += dt;
+      c.animTime += dt * this.addonWalkSpeedMult;
       if (c.hurtFlash > 0) c.hurtFlash = Math.max(0, c.hurtFlash - dt);
       if (c.attackCooldown > 0) c.attackCooldown -= dt;
       if (c.rangedCooldown > 0) c.rangedCooldown -= dt;
@@ -1710,6 +1721,48 @@ export class CreatureManager {
     const sx = playerPos.x + Math.cos(angle) * dist;
     const sz = playerPos.z + Math.sin(angle) * dist;
     const biome = world.getBiomeAt(sx, sz);
+
+    // Occasional Add-on custom creature spawn matching biome & hostility slot
+    if (this.addonMobs.length > 0 && Math.random() < 0.28) {
+      const matchingAddon = this.addonMobs.filter(
+        (m) => m.biomes.includes(biome) && m.hostile === wantHostile
+      );
+      if (matchingAddon.length > 0) {
+        const picked = matchingAddon[Math.floor(Math.random() * matchingAddon.length)];
+        const sy = world.getSurfaceY(Math.floor(sx), Math.floor(sz));
+        if (sy > 2 && sy < CHUNK_HEIGHT - 3 && !isBlockLiquid(world.getBlock(Math.floor(sx), sy, Math.floor(sz)))) {
+          const speciesId: MobSpeciesId =
+            picked.baseSpecies === 'slime' ? 'slime_medium' : picked.baseSpecies;
+          const base = this.spawnCreatureAt(speciesId, sx, sy + 1.02, sz, { biome });
+          base.name = picked.displayName;
+          base.maxHp = picked.maxHp;
+          base.hp = picked.maxHp;
+          base.hostile = picked.hostile;
+          base.rig.visualRoot.scale.multiplyScalar(picked.scale);
+          base.radius *= picked.scale;
+          base.height *= picked.scale;
+          base.profile = {
+            ...base.profile,
+            displayName: picked.displayName,
+            walkSpeed: picked.walkSpeed,
+            chaseSpeed: picked.walkSpeed * 1.45,
+            attackDamage: picked.attackDamage,
+            drops: [{ item: picked.dropItem, min: 1, max: 2, chance: 1 }],
+          };
+          // Apply custom tint cleanly to cloned mesh materials so base mobs stay untouched
+          const tint = new THREE.Color(picked.tintColor);
+          base.rig.root.traverse((obj) => {
+            const mesh = obj as THREE.Mesh;
+            if (mesh.isMesh && mesh.material instanceof THREE.MeshStandardMaterial) {
+              const cloned = mesh.material.clone();
+              cloned.color.lerp(tint, 0.58);
+              mesh.material = cloned;
+            }
+          });
+          return;
+        }
+      }
+    }
 
     const candidates = Object.values(MOB_PROFILES).filter((p) => {
       if (!p.naturalSpawn || p.spawnWeight <= 0) return false;
