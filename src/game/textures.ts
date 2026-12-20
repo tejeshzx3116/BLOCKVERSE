@@ -958,17 +958,19 @@ function paintAtlas(ctx: CanvasRenderingContext2D) {
   }
 }
 
-export const ATLAS_RENDER_SCALE = 2; // Crisp 32x32 rendered tiles from 16x16 voxel motifs (256x512 atlas)
+export const ATLAS_RENDER_SCALE = 2; // Crisp 32x32 rendered tiles from 16x16 voxel motifs (256x512 logical atlas)
 export const RENDER_TILE_SIZE = TILE_SIZE * ATLAS_RENDER_SCALE;
+export const ATLAS_TILE_PAD = 16; // 16px extruded gutter per side -> 64x64 cell in power-of-two 512x1024 GPU atlas
+export const ATLAS_CELL_SIZE = RENDER_TILE_SIZE + ATLAS_TILE_PAD * 2;
 
 let cachedBaseAtlasCanvas: HTMLCanvasElement | null = null;
 let cachedAtlasCanvas: HTMLCanvasElement | null = null;
 
 /**
  * Deterministic sub-pixel voxel polish:
- * Upscales the crisp 16x16 pixel-art atlas to 32x32 with subtle micro-grain,
- * sunlit edge bevels, and crevice depth so every block looks sharper and more
- * cohesive while staying 100% faithful to Minecraft-style voxel pixel art.
+ * Upscales the crisp 16x16 pixel-art atlas to 32x32 with balanced micro-grain,
+ * gentle sunlit edge bevels, and subtle seam grounding so blocks look crisp and
+ * warm up close without shimmering or noisy over-sharpening at distance.
  */
 function buildEnhancedAtlasCanvas(srcCanvas: HTMLCanvasElement): HTMLCanvasElement {
   const w = srcCanvas.width;
@@ -1013,13 +1015,13 @@ function buildEnhancedAtlasCanvas(srcCanvas: HTMLCanvasElement): HTMLCanvasEleme
       const lLeft = isLeftEdge ? lSelf : lumAt(sx - 1, sy);
       const lRight = isRightEdge ? lSelf : lumAt(sx + 1, sy);
 
-      // Gentle directional micro-bevel based on neighboring pixel luminance
-      const bevelUp = Math.max(-10, Math.min(10, (lSelf - lUp) * 0.16));
-      const bevelDown = Math.max(-10, Math.min(10, (lDown - lSelf) * 0.14));
-      const bevelLeft = Math.max(-8, Math.min(8, (lSelf - lLeft) * 0.12));
-      const bevelRight = Math.max(-8, Math.min(8, (lRight - lSelf) * 0.1));
+      // Gentle directional micro-bevel for crisp tactile depth without ringing
+      const bevelUp = Math.max(-8, Math.min(8, (lSelf - lUp) * 0.12));
+      const bevelDown = Math.max(-8, Math.min(8, (lDown - lSelf) * 0.1));
+      const bevelLeft = Math.max(-6, Math.min(6, (lSelf - lLeft) * 0.09));
+      const bevelRight = Math.max(-6, Math.min(6, (lRight - lSelf) * 0.08));
 
-      // Deterministic 2x2 crisp micro-grain hash (keeps textures rich close up)
+      // Balanced deterministic 2x2 micro-grain (subtle close-up detail, calm at distance)
       const hBase = Math.imul(sx * 73856093 ^ sy * 19349663, 2654435761) >>> 0;
 
       for (let dy = 0; dy < 2; dy++) {
@@ -1029,23 +1031,25 @@ function buildEnhancedAtlasCanvas(srcCanvas: HTMLCanvasElement): HTMLCanvasEleme
           const oi = (oy * outCanvas.width + ox) * 4;
 
           const subHash = (hBase ^ (dx * 374761393 + dy * 668265263)) >>> 0;
-          const microGrain = ((subHash & 15) / 15 - 0.5) * (a > 240 ? 9 : 4);
+          const microGrain = ((subHash & 15) / 15 - 0.5) * (a > 240 ? 4.8 : 2.2);
           const edgeBoost =
             (dy === 0 ? bevelUp : -bevelDown) + (dx === 0 ? bevelLeft : -bevelRight);
-          // Slight crisp contact vignette inside opaque border pixels for cleaner block seams
+          // Subtle contact seam shading inside opaque block borders
           const borderShade =
             a > 240
               ? (isTopEdge && dy === 0) || (isLeftEdge && dx === 0)
-                ? 3
+                ? 2.2
                 : (isBotEdge && dy === 1) || (isRightEdge && dx === 1)
-                  ? -4
+                  ? -2.8
                   : 0
               : 0;
 
-          const delta = microGrain + edgeBoost * 0.55 + borderShade;
-          out[oi] = clampByte(r + delta);
-          out[oi + 1] = clampByte(g + delta);
-          out[oi + 2] = clampByte(b + delta);
+          const delta = microGrain + edgeBoost * 0.48 + borderShade;
+          // Subtle warm sunlit vibrancy lift on opaque midtones without washing out colors
+          const warmLift = a > 240 ? 1.5 : 0;
+          out[oi] = clampByte(r + delta + warmLift);
+          out[oi + 1] = clampByte(g + delta + warmLift * 0.45);
+          out[oi + 2] = clampByte(b + delta - warmLift * 0.4);
           out[oi + 3] = a;
         }
       }
@@ -1054,6 +1058,54 @@ function buildEnhancedAtlasCanvas(srcCanvas: HTMLCanvasElement): HTMLCanvasEleme
 
   outCtx.putImageData(outImg, 0, 0);
   return outCanvas;
+}
+
+/**
+ * Copies every 32x32 tile from the logical 256x512 atlas into the center of its
+ * 64x64 cell inside the 512x1024 power-of-two GPU atlas, extruding edge pixels
+ * into the 16px gutters on all 4 sides + corners to prevent mipmap bleed.
+ */
+export function syncPaddedAtlasCanvas(
+  srcCanvas: HTMLCanvasElement,
+  gpuCanvas: HTMLCanvasElement
+): void {
+  const targetW = ATLAS_COLS * ATLAS_CELL_SIZE;
+  const targetH = ATLAS_ROWS * ATLAS_CELL_SIZE;
+  if (gpuCanvas.width !== targetW || gpuCanvas.height !== targetH) {
+    gpuCanvas.width = targetW;
+    gpuCanvas.height = targetH;
+  }
+  const ctx = gpuCanvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, targetW, targetH);
+
+  const T = RENDER_TILE_SIZE;
+  const P = ATLAS_TILE_PAD;
+  const C = ATLAS_CELL_SIZE;
+
+  for (let row = 0; row < ATLAS_ROWS; row++) {
+    for (let col = 0; col < ATLAS_COLS; col++) {
+      const sx = col * T;
+      const sy = row * T;
+      const cx = col * C + P;
+      const cy = row * C + P;
+
+      // Center tile (exact 1:1 copy, zero resampling)
+      ctx.drawImage(srcCanvas, sx, sy, T, T, cx, cy, T, T);
+
+      // Extrude edges outward into gutters so mipmaps never pull adjacent tiles
+      ctx.drawImage(srcCanvas, sx, sy, T, 1, cx, cy - P, T, P); // Top edge
+      ctx.drawImage(srcCanvas, sx, sy + T - 1, T, 1, cx, cy + T, T, P); // Bottom edge
+      ctx.drawImage(srcCanvas, sx, sy, 1, T, cx - P, cy, P, T); // Left edge
+      ctx.drawImage(srcCanvas, sx + T - 1, sy, 1, T, cx + T, cy, P, T); // Right edge
+
+      // Extrude 4 corner pixels
+      ctx.drawImage(srcCanvas, sx, sy, 1, 1, cx - P, cy - P, P, P); // Top-left
+      ctx.drawImage(srcCanvas, sx + T - 1, sy, 1, 1, cx + T, cy - P, P, P); // Top-right
+      ctx.drawImage(srcCanvas, sx, sy + T - 1, 1, 1, cx - P, cy + T, P, P); // Bottom-left
+      ctx.drawImage(srcCanvas, sx + T - 1, sy + T - 1, 1, 1, cx + T, cy + T, P, P); // Bottom-right
+    }
+  }
 }
 
 export function getBaseAtlasCanvas(): HTMLCanvasElement {
@@ -1072,6 +1124,7 @@ export function getBaseAtlasCanvas(): HTMLCanvasElement {
 export function createBlockAtlasTexture(): {
   texture: THREE.CanvasTexture;
   canvas: HTMLCanvasElement;
+  gpuCanvas: HTMLCanvasElement;
 } {
   const base = getBaseAtlasCanvas();
   const canvas = document.createElement('canvas');
@@ -1082,16 +1135,19 @@ export function createBlockAtlasTexture(): {
   ctx.drawImage(base, 0, 0);
   cachedAtlasCanvas = canvas;
 
-  const texture = new THREE.CanvasTexture(canvas);
+  const gpuCanvas = document.createElement('canvas');
+  syncPaddedAtlasCanvas(canvas, gpuCanvas);
+
+  const texture = new THREE.CanvasTexture(gpuCanvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
+  texture.magFilter = THREE.NearestFilter; // Crisp Minecraft-style close-up blocks
+  texture.minFilter = THREE.LinearMipmapLinearFilter; // Zero shimmer at medium/far distance
+  texture.generateMipmaps = true;
   texture.wrapS = THREE.ClampToEdgeWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.needsUpdate = true;
 
-  return { texture, canvas };
+  return { texture, canvas, gpuCanvas };
 }
 
 /**
@@ -1100,7 +1156,7 @@ export function createBlockAtlasTexture(): {
 export function paintAnimatedWaterCanvas(canvas: HTMLCanvasElement, tintHex?: string) {
   const size = canvas.width;
   const ctx = canvas.getContext('2d')!;
-  const [tr, tg, tb] = hexToRgb(tintHex && /^#[0-9a-fA-F]{6}$/.test(tintHex) ? tintHex : '#2a8fe0');
+  const [tr, tg, tb] = hexToRgb(tintHex && /^#[0-9a-fA-F]{6}$/.test(tintHex) ? tintHex : '#2896e8');
   const img = ctx.createImageData(size, size);
   const d = img.data;
 
@@ -1113,14 +1169,14 @@ export function paintAnimatedWaterCanvas(canvas: HTMLCanvasElement, tintHex?: st
       const w2 = Math.cos(nx * 1 - ny * 2.0 + 1.1);
       const w3 = Math.sin(nx * 3 + ny * 3.0 + 0.6) * 0.5;
       const wave = (w1 + w2 + w3) / 2.5; // -1..1
-      const caustic = Math.pow(Math.max(0, 1 - Math.abs(wave - 0.15) * 2.2), 2.4);
-      const pixelStep = ((x + y) & 1) === 0 ? 3 : -2;
+      const caustic = Math.pow(Math.max(0, 1 - Math.abs(wave - 0.15) * 2.1), 2.3);
+      const pixelStep = ((x + y) & 1) === 0 ? 2 : -1.5;
 
       const idx = (y * size + x) * 4;
-      d[idx] = clampByte(tr + wave * 18 + caustic * 78 + pixelStep);
-      d[idx + 1] = clampByte(tg + wave * 22 + caustic * 84 + pixelStep);
-      d[idx + 2] = clampByte(tb + wave * 16 + caustic * 62 + pixelStep);
-      d[idx + 3] = clampByte(205 + caustic * 36);
+      d[idx] = clampByte(tr + wave * 16 + caustic * 84 + pixelStep);
+      d[idx + 1] = clampByte(tg + wave * 21 + caustic * 90 + pixelStep);
+      d[idx + 2] = clampByte(tb + wave * 18 + caustic * 68 + pixelStep);
+      d[idx + 3] = clampByte(198 + caustic * 44);
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -1139,6 +1195,7 @@ export function createAnimatedWaterTexture(tintHex?: string): {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.needsUpdate = true;
@@ -1148,36 +1205,67 @@ export function createAnimatedWaterTexture(tintHex?: string): {
 export function getTileUVs(tileIndex: number): [number, number, number, number] {
   const col = tileIndex % ATLAS_COLS;
   const row = Math.floor(tileIndex / ATLAS_COLS);
-  const eps = 0.0014;
-  const u0 = col / ATLAS_COLS + eps;
-  const u1 = (col + 1) / ATLAS_COLS - eps;
-  const v1 = 1 - row / ATLAS_ROWS - eps;
-  const v0 = 1 - (row + 1) / ATLAS_ROWS + eps;
+  const totalW = ATLAS_COLS * ATLAS_CELL_SIZE;
+  const totalH = ATLAS_ROWS * ATLAS_CELL_SIZE;
+  const eps = 0.25; // Quarter-texel inset within the inner 32x32 tile
+  const px0 = col * ATLAS_CELL_SIZE + ATLAS_TILE_PAD + eps;
+  const px1 = col * ATLAS_CELL_SIZE + ATLAS_TILE_PAD + RENDER_TILE_SIZE - eps;
+  const py0 = row * ATLAS_CELL_SIZE + ATLAS_TILE_PAD + eps;
+  const py1 = row * ATLAS_CELL_SIZE + ATLAS_TILE_PAD + RENDER_TILE_SIZE - eps;
+  const u0 = px0 / totalW;
+  const u1 = px1 / totalW;
+  const v1 = 1 - py0 / totalH;
+  const v0 = 1 - py1 / totalH;
   return [u0, v0, u1, v1];
 }
 
 export function createCrackTextures(): THREE.CanvasTexture[] {
   const stages: THREE.CanvasTexture[] = [];
-  for (let stage = 0; stage < 6; stage++) {
+  for (let stage = 0; stage < 10; stage++) {
     const canvas = document.createElement('canvas');
     canvas.width = 16;
     canvas.height = 16;
     const ctx = canvas.getContext('2d')!;
     ctx.clearRect(0, 0, 16, 16);
-    const rand = mulberry32(900 + stage * 31);
-    const branches = 2 + stage * 2;
-    ctx.fillStyle = `rgba(12, 14, 18, ${0.42 + stage * 0.08})`;
+    const rand = mulberry32(900 + stage * 19);
+    const progress = (stage + 1) / 10;
+    const branches = 2 + Math.floor(stage * 1.4);
+    const darkAlpha = 0.34 + progress * 0.56;
+    const lightAlpha = 0.1 + progress * 0.18;
+
+    // Seed fractures radiating smoothly from center with crisp pixel stepping
     for (let b = 0; b < branches; b++) {
-      let cx = 7 + Math.floor((rand() - 0.5) * 4);
-      let cy = 7 + Math.floor((rand() - 0.5) * 4);
-      const steps = 3 + stage * 2;
+      const angle = (b / branches) * Math.PI * 2 + (rand() - 0.5) * 0.5;
+      let cx = 7.5 + (rand() - 0.5) * 1.5;
+      let cy = 7.5 + (rand() - 0.5) * 1.5;
+      const steps = 2 + Math.round(stage * 1.15);
       for (let s = 0; s < steps; s++) {
-        ctx.fillRect(cx, cy, 1, 1);
-        if (stage >= 4 && rand() > 0.5) ctx.fillRect(cx + 1, cy, 1, 1);
-        cx = Math.max(0, Math.min(15, cx + Math.floor(rand() * 3) - 1));
-        cy = Math.max(0, Math.min(15, cy + Math.floor(rand() * 3) - 1));
+        const px = Math.max(0, Math.min(15, Math.round(cx)));
+        const py = Math.max(0, Math.min(15, Math.round(cy)));
+        ctx.fillStyle = `rgba(10, 12, 16, ${darkAlpha.toFixed(2)})`;
+        ctx.fillRect(px, py, 1, 1);
+
+        // Subtle pale fracture bevel edge on deeper cracks for readability on dark stone/ores
+        if (stage >= 2 && py > 0 && rand() > 0.52) {
+          ctx.fillStyle = `rgba(226, 232, 240, ${lightAlpha.toFixed(2)})`;
+          ctx.fillRect(px, py - 1, 1, 1);
+        }
+
+        if (stage >= 5 && s < steps - 2 && rand() > 0.58) {
+          ctx.fillStyle = `rgba(10, 12, 16, ${(darkAlpha * 0.92).toFixed(2)})`;
+          const ox = rand() > 0.5 ? 1 : -1;
+          ctx.fillRect(Math.max(0, Math.min(15, px + ox)), py, 1, 1);
+        }
+        if (stage >= 8 && rand() > 0.55) {
+          ctx.fillStyle = `rgba(10, 12, 16, ${darkAlpha.toFixed(2)})`;
+          ctx.fillRect(px, Math.max(0, Math.min(15, py + 1)), 1, 1);
+        }
+
+        cx += Math.cos(angle) * 0.85 + (rand() - 0.5) * 1.25;
+        cy += Math.sin(angle) * 0.85 + (rand() - 0.5) * 1.25;
       }
     }
+
     const tex = new THREE.CanvasTexture(canvas);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
@@ -1333,6 +1421,12 @@ function drawPixelItemIcon(item: string): string {
     px(9, 2, main, 5, 5);
     px(10, 1, accent, 4, 1);
     px(13, 3, accent, 1, 4);
+  } else if (item.endsWith('_hoe')) {
+    for (let i = 0; i < 9; i++) px(2 + i, 13 - i, '#7c5328', 2, 2);
+    px(6, 2, main, 7, 2);
+    px(11, 4, main, 2, 3);
+    px(5, 3, accent, 2, 1);
+    px(11, 6, accent, 2, 1);
   } else if (item.endsWith('_sword') || item === 'iron_spear') {
     px(2, 12, '#6b421c', 2, 2);
     px(3, 11, '#8c5e30', 2, 2);

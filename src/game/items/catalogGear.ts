@@ -193,6 +193,23 @@ export function buildGearItems(): Record<string, ItemDefinition> {
       iconAccent: t.accent,
     };
 
+    map[`${t.key}_hoe`] = {
+      id: `${t.key}_hoe`,
+      name: `${t.label} Hoe`,
+      category: 'tools',
+      rarity: t.rarity,
+      description: `Tier ${t.tier} hoe (${t.mineMult}x speed, ${t.durability} durability). Quickly harvests leaves, crops, pumpkins, melons, and foliage.`,
+      isBlock: false,
+      maxStack: 1,
+      tier: t.tier,
+      toolCategory: 'hoe',
+      miningMultiplier: t.mineMult,
+      attackDamage: Math.max(2, Math.floor(t.swordDmg * 0.4)),
+      maxDurability: t.durability,
+      iconPrimary: t.primary,
+      iconAccent: t.accent,
+    };
+
     map[`${t.key}_sword`] = {
       id: `${t.key}_sword`,
       name: `${t.label} Sword`,

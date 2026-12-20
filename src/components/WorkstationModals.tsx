@@ -48,6 +48,8 @@ interface SlotCellProps {
   slot: InventorySlot;
   selected?: boolean;
   highlight?: boolean;
+  dragOver?: boolean;
+  dataSlotKey?: string;
   label?: string;
   sizeClass?: string;
   onClick: (e: React.MouseEvent) => void;
@@ -55,12 +57,15 @@ interface SlotCellProps {
   onContextMenu?: (e: React.MouseEvent) => void;
   onDragStart?: (e: React.DragEvent) => void;
   onDrop?: (e: React.DragEvent) => void;
+  onPointerDown?: (e: React.PointerEvent) => void;
 }
 
 export const SlotCell: React.FC<SlotCellProps> = ({
   slot,
   selected = false,
   highlight = false,
+  dragOver = false,
+  dataSlotKey,
   label,
   sizeClass = 'w-11 h-11 sm:w-12 sm:h-12',
   onClick,
@@ -68,6 +73,7 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   onContextMenu,
   onDragStart,
   onDrop,
+  onPointerDown,
 }) => {
   const def = getItemDef(slot.item);
   const iconUrl = getItemIconUrl(slot.item);
@@ -91,10 +97,12 @@ export const SlotCell: React.FC<SlotCellProps> = ({
   return (
     <button
       type="button"
-      draggable={Boolean(slot.item)}
+      data-slot-key={dataSlotKey}
+      draggable={Boolean(slot.item) && !onPointerDown}
       onDragStart={onDragStart}
       onDragOver={(e) => e.preventDefault()}
       onDrop={onDrop}
+      onPointerDown={onPointerDown}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
@@ -103,8 +111,10 @@ export const SlotCell: React.FC<SlotCellProps> = ({
           ? `${displayName}${slot.count > 1 ? ` (${slot.count})` : ''}${enchText}${mapText}`
           : label ?? 'Empty'
       }
-      className={`relative ${sizeClass} rounded-sm flex items-center justify-center transition-colors cursor-pointer select-none shrink-0 ${
-        selected
+      className={`relative ${sizeClass} rounded-sm flex items-center justify-center transition-colors duration-100 cursor-pointer select-none shrink-0 touch-manipulation ${
+        dragOver
+          ? 'bg-amber-400/28 border-2 border-amber-300'
+          : selected
           ? 'bg-emerald-500/25 border-2 border-emerald-400'
           : highlight
           ? 'bg-[#1c2838] border-2 border-amber-300/80 hover:border-amber-200'

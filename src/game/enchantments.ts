@@ -12,6 +12,7 @@ export type EnchantTargetGroup =
   | 'pickaxe'
   | 'axe'
   | 'shovel'
+  | 'hoe'
   | 'sword'
   | 'armor'
   | 'boots'
@@ -33,7 +34,7 @@ export const ENCHANTMENT_DEFS: Record<EnchantmentId, EnchantmentDef> = {
     id: 'efficiency',
     name: 'Efficiency',
     maxLevel: 5,
-    targets: ['pickaxe', 'axe', 'shovel', 'book'],
+    targets: ['pickaxe', 'axe', 'shovel', 'hoe', 'book'],
     weight: 4,
     description: 'Increases mining and harvesting speed.',
   },
@@ -41,7 +42,7 @@ export const ENCHANTMENT_DEFS: Record<EnchantmentId, EnchantmentDef> = {
     id: 'unbreaking',
     name: 'Unbreaking',
     maxLevel: 3,
-    targets: ['pickaxe', 'axe', 'shovel', 'sword', 'armor', 'boots', 'bow', 'book'],
+    targets: ['pickaxe', 'axe', 'shovel', 'hoe', 'sword', 'armor', 'boots', 'bow', 'book'],
     weight: 4,
     description: 'Reduces durability loss on every use.',
   },
@@ -49,7 +50,7 @@ export const ENCHANTMENT_DEFS: Record<EnchantmentId, EnchantmentDef> = {
     id: 'fortune',
     name: 'Fortune',
     maxLevel: 3,
-    targets: ['pickaxe', 'shovel', 'book'],
+    targets: ['pickaxe', 'shovel', 'hoe', 'book'],
     weight: 2,
     description: 'Chance for bonus drops when mining ores.',
   },
@@ -160,6 +161,7 @@ export function getItemEnchantGroup(item: ItemId | null): EnchantTargetGroup | n
   if (def.toolCategory === 'pickaxe') return 'pickaxe';
   if (def.toolCategory === 'axe') return 'axe';
   if (def.toolCategory === 'shovel') return 'shovel';
+  if (def.toolCategory === 'hoe') return 'hoe';
   if (def.toolCategory === 'sword') return 'sword';
   if (def.armorSlot === 'boots') return 'boots';
   if (def.armorSlot === 'helmet' || def.armorSlot === 'chestplate' || def.armorSlot === 'leggings') {

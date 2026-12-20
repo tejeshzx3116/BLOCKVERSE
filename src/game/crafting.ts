@@ -38,6 +38,16 @@ function makeToolSetRecipes(
       xpReward: xpBase,
     },
     {
+      id: `${tierKey}_hoe`,
+      name: `${tierLabel} Hoe`,
+      category: 'Tools',
+      gridSize: 3,
+      pattern: ['MM ', ' S ', ' S '],
+      key: { M: material, S: 'stick' },
+      output: { item: `${tierKey}_hoe`, count: 1 },
+      xpReward: xpBase,
+    },
+    {
       id: `${tierKey}_sword`,
       name: `${tierLabel} Sword`,
       category: 'Tools',

@@ -146,16 +146,29 @@ export class VoxelWorld {
   private opaqueMaterial: THREE.MeshStandardMaterial;
   private waterMaterial: THREE.MeshStandardMaterial;
   private waterTexture: THREE.CanvasTexture;
-  private waterColorDay = new THREE.Color('#c9ecff');
-  private waterColorDusk = new THREE.Color('#ffcca6');
-  private waterColorNight = new THREE.Color('#1e3d6e');
-  private waterColorRain = new THREE.Color('#647f99');
+  private waterUniforms = {
+    uTime: { value: 0 },
+    uWaveAmp: { value: 0.045 },
+    uFresnelStrength: { value: 0.45 },
+    uSkyReflectColor: { value: new THREE.Color('#9ad7ff') },
+    uSunDir: { value: new THREE.Vector3(0.45, 0.82, -0.3).normalize() },
+    uSunColor: { value: new THREE.Color('#fff5d6') },
+    uUnderwater: { value: 0.0 },
+    uExposureMask: { value: 1.0 },
+  };
+  private waterColorDay = new THREE.Color('#c8ecff');
+  private waterColorDusk = new THREE.Color('#ffc498');
+  private waterColorNight = new THREE.Color('#1a3868');
+  private waterColorRain = new THREE.Color('#5e7994');
   private castShadows = true;
-  private aoStrength = 0.2;
+  private aoStrength = 0.21;
   private foliageDetail = true;
   private waterReflections = true;
   private animatedWater = true;
-  private waterBaseOpacity = 0.76;
+  private waterWaves = true;
+  private waterWaveAmp = 0.045;
+  private waterFresnelStrength = 0.45;
+  private waterBaseOpacity = 0.74;
   private customFoliageTint: THREE.Color | null = null;
   private addonStructures: Array<{
     id: string;
@@ -181,9 +194,9 @@ export class VoxelWorld {
     this.opaqueMaterial = new THREE.MeshStandardMaterial({
       map: atlasTexture,
       vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.05,
-      envMapIntensity: 0.35,
+      roughness: 0.84,
+      metalness: 0.04,
+      envMapIntensity: 0.42,
       alphaTest: 0.12,
       side: THREE.FrontSide,
     });
@@ -192,13 +205,91 @@ export class VoxelWorld {
       map: this.waterTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.76,
-      roughness: 0.11,
-      metalness: 0.28,
+      opacity: 0.74,
+      roughness: 0.09,
+      metalness: 0.26,
       envMapIntensity: 0.95,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    this.waterMaterial.customProgramCacheKey = () => 'blockverse-water-v2';
+    this.waterMaterial.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = this.waterUniforms.uTime;
+      shader.uniforms.uWaveAmp = this.waterUniforms.uWaveAmp;
+      shader.uniforms.uFresnelStrength = this.waterUniforms.uFresnelStrength;
+      shader.uniforms.uSkyReflectColor = this.waterUniforms.uSkyReflectColor;
+      shader.uniforms.uSunDir = this.waterUniforms.uSunDir;
+      shader.uniforms.uSunColor = this.waterUniforms.uSunColor;
+      shader.uniforms.uUnderwater = this.waterUniforms.uUnderwater;
+      shader.uniforms.uExposureMask = this.waterUniforms.uExposureMask;
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform float uWaveAmp;
+          varying vec3 vWaterWorldPos;
+          varying float vWaterTop;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vec4 bvWp = modelMatrix * vec4(transformed, 1.0);
+          float bvTop = step(0.5, normal.y);
+          float bvWaveA = sin(bvWp.x * 1.12 + uTime * 1.75) * cos(bvWp.z * 0.88 + uTime * 1.28);
+          float bvWaveB = sin((bvWp.x - bvWp.z) * 1.65 - uTime * 2.05) * 0.45;
+          float bvWaveC = cos(bvWp.x * 2.4 + bvWp.z * 1.95 + uTime * 2.65) * 0.22;
+          float bvWaveH = (bvWaveA + bvWaveB + bvWaveC) * 0.58 * uWaveAmp * bvTop;
+          transformed.y += bvWaveH;
+          vWaterWorldPos = bvWp.xyz + vec3(0.0, bvWaveH, 0.0);
+          vWaterTop = bvTop;`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform float uFresnelStrength;
+          uniform vec3 uSkyReflectColor;
+          uniform vec3 uSunDir;
+          uniform vec3 uSunColor;
+          uniform float uUnderwater;
+          uniform float uExposureMask;
+          varying vec3 vWaterWorldPos;
+          varying float vWaterTop;`
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `if (vWaterTop > 0.5 && uFresnelStrength > 0.01) {
+            float wx = vWaterWorldPos.x;
+            float wz = vWaterWorldPos.z;
+            float dX = cos(wx * 1.12 + uTime * 1.75) * cos(wz * 0.88 + uTime * 1.28) * 0.11
+                     + cos((wx - wz) * 1.65 - uTime * 2.05) * 0.08
+                     - sin(wx * 2.4 + wz * 1.95 + uTime * 2.65) * 0.05;
+            float dZ = -sin(wx * 1.12 + uTime * 1.75) * sin(wz * 0.88 + uTime * 1.28) * 0.09
+                     - cos((wx - wz) * 1.65 - uTime * 2.05) * 0.08
+                     - sin(wx * 2.4 + wz * 1.95 + uTime * 2.65) * 0.04;
+            vec3 wN = normalize(vec3(-dX * (0.65 + uFresnelStrength), 1.0, -dZ * (0.65 + uFresnelStrength)));
+            vec3 wV = normalize(cameraPosition - vWaterWorldPos);
+            float aboveWater = 1.0 - uUnderwater * 0.85;
+            float ndotv = clamp(dot(wN, wV), 0.0, 1.0);
+            float fresnel = pow(1.0 - ndotv, 3.2);
+            float reflectAmt = clamp(fresnel * uFresnelStrength * uExposureMask * aboveWater, 0.0, 0.66);
+            outgoingLight = mix(outgoingLight, uSkyReflectColor, reflectAmt);
+
+            // Crisp sunlit wave specular glint
+            vec3 reflSun = reflect(-normalize(uSunDir), wN);
+            float spec = pow(max(dot(reflSun, wV), 0.0), 44.0);
+            outgoingLight += uSunColor * spec * (0.52 * uFresnelStrength * uExposureMask * aboveWater);
+
+            // Subtle grazing opacity boost so distant waves read rich & reflective while shallow water stays clear
+            diffuseColor.a = clamp(diffuseColor.a + fresnel * 0.18 * uExposureMask * aboveWater, 0.42, 0.94);
+          }
+          #include <opaque_fragment>`
+        );
+    };
 
     if (initialModified) {
       for (const [k, v] of initialModified) {
@@ -223,8 +314,12 @@ export class VoxelWorld {
     foliageDetail: boolean;
     waterReflections: boolean;
     animatedWater: boolean;
+    waterWaves?: boolean;
+    waterWaveAmplitude?: number;
+    waterFresnelStrength?: number;
     waterOpacity: number;
     envMapIntensity: number;
+    sunBounceStrength?: number;
   }) {
     const aoChanged = Math.abs(this.aoStrength - opts.aoStrength) > 0.015;
     const foliageChanged = this.foliageDetail !== opts.foliageDetail;
@@ -232,11 +327,17 @@ export class VoxelWorld {
     this.foliageDetail = opts.foliageDetail;
     this.waterReflections = opts.waterReflections;
     this.animatedWater = opts.animatedWater;
+    this.waterWaves = opts.waterWaves ?? opts.animatedWater;
+    this.waterWaveAmp = this.waterWaves ? (opts.waterWaveAmplitude ?? 0.045) : 0;
+    this.waterFresnelStrength = this.waterReflections ? (opts.waterFresnelStrength ?? 0.45) : 0;
     this.waterBaseOpacity = opts.waterOpacity;
-    this.opaqueMaterial.envMapIntensity = opts.envMapIntensity * 0.42;
+    const bounce = opts.sunBounceStrength ?? 0.32;
+    this.opaqueMaterial.envMapIntensity = opts.envMapIntensity * (0.28 + bounce * 0.4);
     this.waterMaterial.envMapIntensity = opts.waterReflections ? opts.envMapIntensity * 1.15 : 0.1;
-    this.waterMaterial.metalness = opts.waterReflections ? 0.34 : 0.05;
-    this.waterMaterial.roughness = opts.waterReflections ? 0.1 : 0.38;
+    this.waterMaterial.metalness = opts.waterReflections ? 0.3 : 0.04;
+    this.waterMaterial.roughness = opts.waterReflections ? 0.09 : 0.38;
+    this.waterUniforms.uWaveAmp.value = this.waterWaveAmp;
+    this.waterUniforms.uFresnelStrength.value = this.waterFresnelStrength;
     if (aoChanged || foliageChanged) {
       for (const chunk of this.chunks.values()) {
         chunk.dirty = true;
@@ -270,25 +371,48 @@ export class VoxelWorld {
     elapsedSec: number,
     dayFactor = 1,
     isRaining = false,
-    sunColor?: THREE.Color
+    sunColor?: THREE.Color,
+    skyReflectColor?: THREE.Color,
+    sunDir?: THREE.Vector3,
+    underwaterBlend = 0,
+    skyExposure = 1
   ) {
-    const pulse = Math.sin(elapsedSec * 2.0);
+    const pulse = Math.sin(elapsedSec * 1.85);
+    this.waterUniforms.uTime.value = this.animatedWater ? elapsedSec : 0;
+    this.waterUniforms.uWaveAmp.value = this.animatedWater && this.waterWaves ? this.waterWaveAmp : 0;
+    this.waterUniforms.uFresnelStrength.value = this.waterReflections ? this.waterFresnelStrength : 0;
+    this.waterUniforms.uUnderwater.value = underwaterBlend;
+    this.waterUniforms.uExposureMask.value = 0.14 + skyExposure * 0.86;
+    if (skyReflectColor) {
+      this.waterUniforms.uSkyReflectColor.value.copy(skyReflectColor);
+    } else {
+      this.waterUniforms.uSkyReflectColor.value
+        .copy(this.waterColorNight)
+        .lerp(this.waterColorDay, dayFactor);
+    }
+    if (sunDir) {
+      this.waterUniforms.uSunDir.value.copy(sunDir).normalize();
+    }
+    if (sunColor) {
+      this.waterUniforms.uSunColor.value.copy(sunColor);
+    }
+
     // Smooth flowing UV offset scroll on seamless dedicated water texture
     if (this.animatedWater && this.waterTexture.wrapS === THREE.RepeatWrapping) {
-      this.waterTexture.offset.x = (elapsedSec * 0.042) % 1;
-      this.waterTexture.offset.y = (elapsedSec * 0.026 + Math.sin(elapsedSec * 0.55) * 0.015) % 1;
+      this.waterTexture.offset.x = (elapsedSec * 0.038) % 1;
+      this.waterTexture.offset.y = (elapsedSec * 0.024 + Math.sin(elapsedSec * 0.52) * 0.014) % 1;
     }
 
     this.waterMaterial.opacity =
-      this.waterBaseOpacity + (this.animatedWater ? pulse * 0.035 : 0);
+      this.waterBaseOpacity + (this.animatedWater ? pulse * 0.028 : 0);
     if (this.waterReflections) {
-      this.waterMaterial.roughness = 0.09 + Math.cos(elapsedSec * 1.45) * 0.035;
+      this.waterMaterial.roughness = 0.08 + Math.cos(elapsedSec * 1.35) * 0.028;
       // Reflect warm dawn/dusk sunlight and cool night sky smoothly
       this.waterMaterial.color
         .copy(this.waterColorNight)
         .lerp(this.waterColorDay, dayFactor);
       if (sunColor && dayFactor > 0.12 && dayFactor < 0.85) {
-        this.waterMaterial.color.lerp(this.waterColorDusk, 0.28);
+        this.waterMaterial.color.lerp(this.waterColorDusk, 0.3);
       }
       if (isRaining) {
         this.waterMaterial.color.lerp(this.waterColorRain, 0.45);
@@ -296,6 +420,48 @@ export class VoxelWorld {
     } else {
       this.waterMaterial.color.set('#b8e2ff');
     }
+  }
+
+  /**
+   * Zero-allocation sky-exposure probe (0 = sealed cave/interior, 1 = open sky).
+   * Dappled leaves let partial daylight through; solid roofs and rock enclose cleanly.
+   */
+  public sampleSkyExposure(wx: number, wy: number, wz: number): number {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    const iz = Math.floor(wz);
+
+    const checkColumn = (cx: number, cz: number): number => {
+      let transmit = 1.0;
+      const top = Math.min(CHUNK_HEIGHT - 1, iy + 28);
+      for (let y = Math.max(1, iy + 1); y <= top; y++) {
+        const b = this.getBlock(cx, y, cz);
+        if (b === BlockType.AIR || b === BlockType.WATER || b === BlockType.GLASS) continue;
+        if (b === BlockType.LEAVES) {
+          transmit *= 0.68;
+          if (transmit < 0.25) return 0.25;
+          continue;
+        }
+        const def = BLOCK_DEFS[b];
+        if (def && !def.transparent) {
+          return 0.0;
+        }
+      }
+      return transmit;
+    };
+
+    const center = checkColumn(ix, iz);
+    const n = checkColumn(ix, iz - 1);
+    const s = checkColumn(ix, iz + 1);
+    const e = checkColumn(ix + 1, iz);
+    const w = checkColumn(ix - 1, iz);
+    let exposure = center * 0.4 + (n + s + e + w) * 0.15;
+
+    // Gentle extra cavern grounding when deeply underneath solid terrain ceiling
+    if (center === 0 && iy < WATER_LEVEL - 2) {
+      exposure *= 0.55;
+    }
+    return THREE.MathUtils.clamp(exposure, 0, 1);
   }
 
   public setShadowsEnabled(enabled: boolean) {

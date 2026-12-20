@@ -228,7 +228,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {
                     key: 'animatedWater' as const,
                     label: 'Animated Flowing Water',
-                    desc: 'Scrolling caustic surface ripples',
+                    desc: 'Smooth surface waves, sheen & ripples',
                     val: settings.animatedWater !== false,
                   },
                   {
@@ -521,7 +521,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium text-slate-300">Sound Effects & Ambience</label>
+                    <label className="text-xs font-medium text-slate-300">Sound Effects Volume</label>
                     <span className="font-mono-num text-xs text-amber-300">
                       {Math.round((settings.sfxVolume ?? 0.8) * 100)}%
                     </span>
@@ -533,6 +533,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.05}
                     value={settings.sfxVolume ?? 0.8}
                     onChange={(e) => update('sfxVolume', parseFloat(e.target.value))}
+                    className="w-full bv-slider"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-slate-300">Ambient &amp; Environment</label>
+                    <span className="font-mono-num text-xs text-teal-300">
+                      {Math.round((settings.ambientVolume ?? 0.72) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.ambientVolume ?? 0.72}
+                    onChange={(e) => update('ambientVolume', parseFloat(e.target.value))}
                     className="w-full bv-slider"
                   />
                 </div>

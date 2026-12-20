@@ -102,7 +102,7 @@ export type ItemCategory =
 
 export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 
-export type ArmorSlotType = 'helmet' | 'chestplate' | 'leggings' | 'boots' | 'shield';
+export type ArmorSlotType = 'helmet' | 'chestplate' | 'leggings' | 'boots' | 'shield' | 'offhand';
 
 export type PotionEffectType =
   | 'healing'
@@ -217,6 +217,7 @@ export interface EquipmentState {
   leggings: InventorySlot;
   boots: InventorySlot;
   shield: InventorySlot;
+  offhand: InventorySlot;
 }
 
 export interface FurnaceState {
@@ -329,7 +330,8 @@ export interface GameSettings {
   fov: number; // 60 to 100
   volume: number; // 0 to 1 (master)
   musicVolume: number; // 0 to 1 (background music)
-  sfxVolume: number; // 0 to 1 (sound effects & ambience)
+  sfxVolume: number; // 0 to 1 (sound effects)
+  ambientVolume?: number; // 0 to 1 (ambient & environment sounds)
   muted: boolean;
   touchMode: TouchMode;
   weatherMode: WeatherMode;
@@ -394,6 +396,7 @@ export interface HudSnapshot {
   isGliding: boolean;
   pointerLocked: boolean;
   miningProgress: number;
+  miningCanHarvest?: boolean;
   targetBlockName: string | null;
   targetBlockInteractHint: string | null;
   targetCreatureName: string | null;
@@ -418,6 +421,14 @@ export interface HudSnapshot {
 
 export interface WorldSaveData {
   version: number;
+  id?: string;
+  name?: string;
+  createdAt?: number;
+  lastPlayedAt?: number;
+  thumbnail?: string;
+  worldSettings?: {
+    weatherMode?: GameSettings['weatherMode'];
+  };
   gameMode?: GameMode;
   seed: number;
   savedAt: number;
@@ -444,4 +455,26 @@ export interface WorldSaveData {
   chests?: Array<[string, InventorySlot[]]>;
   furnaces?: Array<[string, FurnaceState]>;
   stations?: Array<[string, StationState]>;
+}
+
+export interface WorldSummary {
+  id: string;
+  name: string;
+  seed: number;
+  gameMode: GameMode;
+  createdAt: number;
+  lastPlayedAt: number;
+  dayCount: number;
+  modifiedBlockCount: number;
+  thumbnail?: string;
+  corrupted?: boolean;
+  errorMessage?: string;
+  source: 'multi' | 'legacy' | 'backup';
+}
+
+export interface SaveWorldResult {
+  ok: boolean;
+  id: string;
+  backend: 'local+idb' | 'local' | 'idb' | 'none';
+  error?: string;
 }

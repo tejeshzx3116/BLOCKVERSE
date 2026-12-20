@@ -321,7 +321,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                 cy="18"
                 r="14"
                 fill="none"
-                stroke="#4ade80"
+                stroke={hud.miningCanHarvest === false ? '#f59e0b' : '#4ade80'}
                 strokeWidth="3"
                 strokeDasharray={88}
                 strokeDashoffset={88 * (1 - hud.miningProgress)}
@@ -466,11 +466,59 @@ export const GameHud: React.FC<GameHudProps> = ({
           </>
         )}
 
-        {/* Clean Responsive 9-Slot Hotbar — guarantees generous side clearance for thumb controls */}
-        <div
-          className="flex items-center gap-0.5 sm:gap-1 p-1 rounded-md bg-[#0b1118]/72 border border-white/18 pointer-events-auto"
-          onTouchStart={stopTouch}
-        >
+        {/* Clean Responsive 9-Slot Hotbar + Equipped Off-hand Slot */}
+        <div className="flex items-center gap-1.5 pointer-events-auto" onTouchStart={stopTouch}>
+          {hud.equipment.offhand?.item && hud.equipment.offhand.count > 0 && (() => {
+            const off = hud.equipment.offhand;
+            const offIcon = getItemIconUrl(off.item);
+            const offHasDur =
+              off.maxDurability !== undefined &&
+              off.durability !== undefined &&
+              off.durability < off.maxDurability;
+            const offDurRatio = offHasDur
+              ? Math.max(0, Math.min(1, (off.durability ?? 0) / (off.maxDurability ?? 1)))
+              : 1;
+            return (
+              <button
+                type="button"
+                onTouchStart={stopTouch}
+                onClick={onOpenInventory}
+                aria-label="Equipped Off-hand item"
+                title={`Off-hand: ${getItemDef(off.item)?.name ?? ''}`}
+                className="relative p-1 rounded-md bg-[#0b1118]/78 border border-amber-300/45 flex items-center justify-center cursor-pointer"
+              >
+                <div className="relative w-[clamp(27px,4.55vw,44px)] h-[clamp(27px,4.55vw,44px)] rounded-sm bg-[#182230]/85 border border-white/14 flex items-center justify-center">
+                  {offIcon && (
+                    <img
+                      src={offIcon}
+                      alt=""
+                      className="w-[74%] h-[74%] pixelated pointer-events-none"
+                    />
+                  )}
+                  {off.count > 1 && (
+                    <span
+                      className="absolute bottom-0 right-0.5 font-mono-num text-[9px] sm:text-[10px] font-bold text-white leading-none"
+                      style={{ textShadow: '0 1px 2px rgba(0,0,0,1)' }}
+                    >
+                      {off.count}
+                    </span>
+                  )}
+                  {offHasDur && (
+                    <div className="absolute bottom-0.5 left-1 right-1 h-[2.5px] bg-black/75 rounded-xs overflow-hidden">
+                      <div
+                        className="h-full"
+                        style={{
+                          width: `${Math.round(offDurRatio * 100)}%`,
+                          backgroundColor: durabilityColor(offDurRatio),
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })()}
+          <div className="flex items-center gap-0.5 sm:gap-1 p-1 rounded-md bg-[#0b1118]/72 border border-white/18">
           {hud.inventory.slice(0, 9).map((slot, idx) => {
             const active = idx === hud.selectedHotbar;
             const iconUrl = getItemIconUrl(slot.item);
@@ -529,6 +577,7 @@ export const GameHud: React.FC<GameHudProps> = ({
               </button>
             );
           })}
+          </div>
         </div>
 
         {/* Desktop controls hint only when not on touch device */}

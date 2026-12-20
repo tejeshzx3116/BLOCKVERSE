@@ -14,9 +14,14 @@ import { BlockverseEngine } from './game/engine';
 import {
   createEmptyEquipment,
   createStarterInventory,
-  loadSavedWorld,
+  deleteWorldById,
+  getActiveWorldId,
+  hydrateWorldsFromIdb,
+  listSavedWorlds,
   loadSettings,
+  loadWorldByIdAsync,
   saveSettings,
+  setActiveWorldId as persistActiveWorldId,
 } from './game/storage';
 import {
   DEFAULT_PACK_ID,
@@ -24,7 +29,7 @@ import {
   getDefaultTexturePack,
   TexturePackRecord,
 } from './game/texturePacks';
-import { GameMode, GameScreen, GameSettings, HudSnapshot, WorldSaveData } from './game/types';
+import { GameMode, GameScreen, GameSettings, HudSnapshot, WorldSummary } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   gameMode: 'survival',
@@ -97,7 +102,9 @@ export default function App() {
   const [menuSceneReady, setMenuSceneReady] = useState(false);
   const [damageFlash, setDamageFlash] = useState(false);
   const [contextLost, setContextLost] = useState(false);
-  const [savedWorld, setSavedWorld] = useState<WorldSaveData | null>(() => loadSavedWorld());
+  const [worlds, setWorlds] = useState<WorldSummary[]>(() => listSavedWorlds());
+  const [activeWorldId, setActiveWorldId] = useState<string | null>(() => getActiveWorldId());
+  const [worldLoadError, setWorldLoadError] = useState<string | null>(null);
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
@@ -182,7 +189,8 @@ export default function App() {
       onScreenChange: (nextScreen) => {
         setScreen(nextScreen);
         if (nextScreen === 'menu') {
-          setSavedWorld(loadSavedWorld());
+          setWorlds(listSavedWorlds());
+          setActiveWorldId(getActiveWorldId());
         }
       },
       onDamageFlash: () => {
@@ -205,7 +213,7 @@ export default function App() {
     };
   }, []);
 
-  // Hydrate offline IndexedDB texture packs & add-ons for the manager UIs
+  // Hydrate offline IndexedDB texture packs, add-ons, and mirrored world backups
   useEffect(() => {
     void getAllTexturePacks().then((loaded) => {
       setTexturePacks(loaded);
@@ -213,6 +221,15 @@ export default function App() {
     void loadAllAddons().then((loaded) => {
       setAddons(loaded);
     });
+    void hydrateWorldsFromIdb().then((merged) => {
+      setWorlds(merged);
+      setActiveWorldId(getActiveWorldId());
+    });
+  }, []);
+
+  const refreshWorlds = useCallback(() => {
+    setWorlds(listSavedWorlds());
+    setActiveWorldId(getActiveWorldId());
   }, []);
 
   const handleActivateTexturePack = useCallback(
@@ -249,24 +266,45 @@ export default function App() {
     }
   };
 
-  const handleContinueWorld = () => {
-    const save = loadSavedWorld();
-    if (save) {
-      engineRef.current?.loadWorldFromSave(save);
+  const handlePlayWorld = async (worldId: string) => {
+    setWorldLoadError(null);
+    const res = await loadWorldByIdAsync(worldId);
+    if (!res.data) {
+      setWorldLoadError(
+        res.error ||
+          'This world could not be loaded. Its save data has been preserved safely.'
+      );
+      refreshWorlds();
+      return;
     }
+    engineRef.current?.loadWorldFromSave(res.data);
+    persistActiveWorldId(worldId);
+    setActiveWorldId(worldId);
+    refreshWorlds();
     enterPlaying(true);
   };
 
-  const handleNewWorld = (seed: number | undefined, mode: GameMode) => {
-    engineRef.current?.createNewWorld(seed, mode);
+  const handleNewWorld = (
+    seed: number | undefined,
+    mode: GameMode,
+    name: string | undefined
+  ) => {
+    setWorldLoadError(null);
+    engineRef.current?.createNewWorld(seed, mode, name, true);
     engineRef.current?.saveNow(false);
-    setSavedWorld(loadSavedWorld());
+    refreshWorlds();
     enterPlaying(true);
+  };
+
+  const handleDeleteWorld = (worldId: string) => {
+    setWorldLoadError(null);
+    deleteWorldById(worldId);
+    refreshWorlds();
   };
 
   const handleChangeGameMode = (mode: GameMode) => {
     engineRef.current?.setGameMode(mode, true);
-    setSavedWorld(loadSavedWorld());
+    refreshWorlds();
   };
 
   // Stay in fullscreen and landscape when resuming from pause/inventory/workstations
@@ -276,7 +314,7 @@ export default function App() {
 
   const handleSaveAndQuit = () => {
     engineRef.current?.saveNow(false);
-    setSavedWorld(loadSavedWorld());
+    refreshWorlds();
     engineRef.current?.setScreen('menu');
   };
 
@@ -333,8 +371,12 @@ export default function App() {
       {/* Main Menu */}
       {screen === 'menu' && !showCredits && (
         <MainMenu
-          savedWorld={savedWorld}
-          onContinue={handleContinueWorld}
+          worlds={worlds}
+          activeWorldId={activeWorldId}
+          worldLoadError={worldLoadError}
+          onDismissWorldError={() => setWorldLoadError(null)}
+          onPlayWorld={(worldId) => void handlePlayWorld(worldId)}
+          onDeleteWorld={handleDeleteWorld}
           onNewWorld={handleNewWorld}
           onOpenSettings={() => setShowSettings(true)}
           onOpenCredits={() => setShowCredits(true)}
@@ -399,8 +441,13 @@ export default function App() {
           onReturnSlot={(slot) => engineRef.current?.returnSlotToPlayer(slot)}
           onCompleteCraft={(item, count, xp) => engineRef.current?.completeGridCraft(item, count, xp)}
           onGiveCreativeItem={(item, count) => engineRef.current?.giveCreativeItem(item, count)}
+          onGiveCreativeItemToSlot={(item, slotIdx, count) =>
+            engineRef.current?.giveCreativeItemToSlot(item, slotIdx, count)
+          }
           onClearCreativeSlot={(slotIdx) => engineRef.current?.clearCreativeSlot(slotIdx)}
+          onClearCreativeRow={(rowIdx) => engineRef.current?.clearCreativeRow(rowIdx)}
           onClearCreativeHotbar={() => engineRef.current?.clearCreativeHotbar()}
+          onSwapOffhand={(slotIdx) => engineRef.current?.swapOffhandWithSlot(slotIdx)}
           onClose={handleResume}
         />
       )}
@@ -470,7 +517,7 @@ export default function App() {
           onResume={handleResume}
           onSave={() => {
             engineRef.current?.saveNow(true);
-            setSavedWorld(loadSavedWorld());
+            refreshWorlds();
           }}
           onOpenSettings={() => setShowSettings(true)}
           onRespawn={() => engineRef.current?.respawnPlayer()}
@@ -497,7 +544,7 @@ export default function App() {
         <SettingsModal
           settings={settings}
           gameMode={hud.gameMode}
-          canSwitchGameMode={screen !== 'menu' && screen !== 'exited' || Boolean(savedWorld)}
+          canSwitchGameMode={(screen !== 'menu' && screen !== 'exited') || worlds.length > 0}
           resolvedQuality={hud.resolvedQuality}
           graphicsSummary={hud.graphicsSummary}
           currentFps={hud.fps}

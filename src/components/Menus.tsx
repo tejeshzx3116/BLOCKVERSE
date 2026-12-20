@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Award,
   Feather,
@@ -11,14 +12,20 @@ import {
   Settings,
   Shield,
   Skull,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { normalizeGameMode } from '../game/gameModeRules';
-import { GameMode, WorldSaveData } from '../game/types';
+import { GameMode, WorldSummary } from '../game/types';
 
 interface MainMenuProps {
-  savedWorld: WorldSaveData | null;
-  onContinue: () => void;
-  onNewWorld: (seed: number | undefined, mode: GameMode) => void;
+  worlds: WorldSummary[];
+  activeWorldId: string | null;
+  worldLoadError: string | null;
+  onDismissWorldError: () => void;
+  onPlayWorld: (worldId: string) => void;
+  onDeleteWorld: (worldId: string) => void;
+  onNewWorld: (seed: number | undefined, mode: GameMode, name: string | undefined) => void;
   onOpenSettings: () => void;
   onOpenCredits: () => void;
 }
@@ -28,28 +35,122 @@ const MODE_DESCRIPTIONS: Record<GameMode, string> = {
   creative: 'Flight, unlimited blocks & items, instant break, and no damage.',
 };
 
+function formatLastPlayed(timestamp: number): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return 'Unknown';
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return 'Yesterday';
+  if (diffDay < 7) return `${diffDay}d ago`;
+  try {
+    return new Date(timestamp).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: diffDay > 330 ? 'numeric' : undefined,
+    });
+  } catch {
+    return `${diffDay}d ago`;
+  }
+}
+
+const WorldPreviewThumb: React.FC<{ world: WorldSummary }> = ({ world }) => {
+  if (world.thumbnail) {
+    return (
+      <img
+        src={world.thumbnail}
+        alt={`${world.name} preview`}
+        className="w-full h-full object-cover block"
+        loading="lazy"
+      />
+    );
+  }
+
+  // Deterministic procedural voxel-horizon fallback seeded by world.seed
+  const s = Math.abs(Math.trunc(world.seed || 1));
+  const paletteIdx = s % 4;
+  const palettes = [
+    { skyTop: '#38bdf8', skyBot: '#bae6fd', far: '#5c9a72', near: '#3d7d47', top: '#65b84d', sun: '#fef08a' },
+    { skyTop: '#60a5fa', skyBot: '#dbeafe', far: '#6b8aa6', near: '#47627a', top: '#cbd5e1', sun: '#fde68a' },
+    { skyTop: '#f59e0b', skyBot: '#fde68a', far: '#c0844f', near: '#a16236', top: '#d99b52', sun: '#fef9c3' },
+    { skyTop: '#2dd4bf', skyBot: '#ccfbf1', far: '#2e8a7e', near: '#286d4c', top: '#4ade80', sun: '#fef08a' },
+  ];
+  const p = palettes[paletteIdx];
+  const h1 = 42 + (s % 16);
+  const h2 = 34 + ((s >> 3) % 18);
+  const h3 = 48 + ((s >> 6) % 14);
+  const sunX = 28 + (s % 104);
+  const treeX = 18 + ((s >> 4) % 90);
+  const gradId = `bv-sky-${world.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
+  return (
+    <svg
+      viewBox="0 0 160 90"
+      className="w-full h-full block"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={p.skyTop} />
+          <stop offset="100%" stopColor={p.skyBot} />
+        </linearGradient>
+      </defs>
+      <rect width="160" height="90" fill={`url(#${gradId})`} />
+      <rect x={sunX} y="14" width="14" height="14" fill={p.sun} opacity="0.95" />
+      <rect x="14" y="18" width="26" height="8" fill="#ffffff" opacity="0.72" />
+      <rect x="96" y="24" width="32" height="7" fill="#ffffff" opacity="0.65" />
+      <polygon
+        points={`0,90 0,${h1} 36,${h1} 36,${h2} 78,${h2} 78,${h3} 122,${h3} 122,${h1 - 4} 160,${h1 - 4} 160,90`}
+        fill={p.far}
+      />
+      <rect x="0" y="64" width="160" height="26" fill={p.near} />
+      <rect x="0" y="60" width="160" height="7" fill={p.top} />
+      <rect x={treeX} y="44" width="6" height="16" fill="#6b4423" />
+      <rect x={treeX - 7} y="34" width="20" height="12" fill="#2d6a32" />
+      <rect x={treeX - 4} y="28" width="14" height="8" fill="#3f8f45" />
+      {world.corrupted && (
+        <rect width="160" height="90" fill="#7f1d1d" opacity="0.45" />
+      )}
+    </svg>
+  );
+};
+
 export const MainMenu: React.FC<MainMenuProps> = ({
-  savedWorld,
-  onContinue,
+  worlds,
+  activeWorldId,
+  worldLoadError,
+  onDismissWorldError,
+  onPlayWorld,
+  onDeleteWorld,
   onNewWorld,
   onOpenSettings,
   onOpenCredits,
 }) => {
   const [showPlayOverlay, setShowPlayOverlay] = useState(false);
-  const [showNewWorldPanel, setShowNewWorldPanel] = useState(!savedWorld);
+  const [showNewWorldPanel, setShowNewWorldPanel] = useState(false);
   const [selectedMode, setSelectedMode] = useState<GameMode>('survival');
+  const [worldName, setWorldName] = useState('');
   const [seedText, setSeedText] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const savedMode: GameMode = savedWorld ? normalizeGameMode(savedWorld.gameMode) : 'survival';
+  const hasWorlds = worlds.length > 0;
 
   const handleOpenPlay = () => {
-    setShowNewWorldPanel(!savedWorld);
+    setConfirmDeleteId(null);
+    setShowNewWorldPanel(!hasWorlds);
     setShowPlayOverlay(true);
   };
 
   const handleStartNew = () => {
     const parsed = seedText.trim() ? parseInt(seedText.trim(), 10) : undefined;
-    onNewWorld(Number.isFinite(parsed) ? parsed : undefined, selectedMode);
+    const trimmedName = worldName.trim() || undefined;
+    onNewWorld(Number.isFinite(parsed) ? parsed : undefined, selectedMode, trimmedName);
+    setWorldName('');
+    setSeedText('');
   };
 
   return (
@@ -84,8 +185,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </h1>
       </div>
 
-      {/* Center: Either compact home buttons OR clean Play overlay */}
-      <div className="relative z-10 flex-1 flex items-center justify-center my-2">
+      {/* Center: Compact home buttons OR multi-world selection overlay */}
+      <div className="relative z-10 flex-1 flex items-center justify-center my-2 min-h-0">
         {!showPlayOverlay ? (
           <nav
             aria-label="Main Menu"
@@ -119,115 +220,261 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </button>
           </nav>
         ) : (
-          <div className="pointer-events-auto w-full max-w-md max-h-[72vh] overflow-y-auto rounded-lg bg-[#0d1624]/92 border border-white/20 p-4 sm:p-5 flex flex-col gap-3.5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+          <div className="pointer-events-auto w-full max-w-2xl max-h-[78vh] flex flex-col rounded-lg bg-[#0d1624]/94 border border-white/20 p-3.5 sm:p-5 gap-3 shadow-2xl">
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowPlayOverlay(false)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#182538] hover:bg-[#22344f] border border-white/12 text-xs font-semibold text-slate-100 cursor-pointer"
+                onClick={() => {
+                  if (showNewWorldPanel && hasWorlds) {
+                    setShowNewWorldPanel(false);
+                  } else {
+                    setShowPlayOverlay(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded bg-[#182538] hover:bg-[#22344f] border border-white/12 text-xs font-semibold text-slate-100 cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Back</span>
+                <span>{showNewWorldPanel && hasWorlds ? 'Worlds' : 'Back'}</span>
               </button>
-              <h2 className="font-display text-base sm:text-lg font-bold tracking-wider text-white">
-                PLAY WORLD
-              </h2>
-              <div className="w-[62px]" aria-hidden="true" />
-            </div>
 
-            {savedWorld && (
-              <div className="space-y-2">
+              <h2 className="font-display text-sm sm:text-lg font-bold tracking-wider text-white truncate">
+                {showNewWorldPanel ? 'CREATE NEW WORLD' : `SELECT WORLD (${worlds.length})`}
+              </h2>
+
+              {!showNewWorldPanel ? (
                 <button
                   type="button"
-                  onClick={onContinue}
-                  className="w-full py-3 px-5 rounded bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-semibold text-sm flex items-center justify-center gap-2 transition-all whitespace-nowrap cursor-pointer"
+                  onClick={() => {
+                    setConfirmDeleteId(null);
+                    setShowNewWorldPanel(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
                 >
-                  <Play className="w-4 h-4 fill-current" />
-                  <span>Continue World</span>
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>New World</span>
                 </button>
-                <div className="text-center text-xs text-slate-300 font-mono-num">
-                  <span
-                    className={
-                      savedMode === 'creative'
-                        ? 'text-amber-300 font-semibold'
-                        : 'text-emerald-300 font-semibold'
-                    }
-                  >
-                    {savedMode === 'creative' ? 'Creative' : 'Survival'}
-                  </span>
-                  {' · '}Day {savedWorld.dayCount} · Seed {savedWorld.seed} ·{' '}
-                  {savedWorld.modifiedBlocks.length} blocks edited
+              ) : (
+                <div className="w-[82px] shrink-0" aria-hidden="true" />
+              )}
+            </div>
+
+            {/* Load error notice (never deletes data) */}
+            {worldLoadError && (
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-2.5 p-2.5 rounded bg-rose-950/75 border border-rose-500/35 text-xs text-rose-100 shrink-0"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <p className="leading-snug">{worldLoadError}</p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowNewWorldPanel((v) => !v)}
-                  className="w-full py-2.5 px-4 rounded bg-[#182538] hover:bg-[#22344f] border border-white/12 text-slate-100 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+                  onClick={onDismissWorldError}
+                  aria-label="Dismiss error"
+                  className="p-1 rounded hover:bg-rose-900/70 text-rose-200 cursor-pointer shrink-0"
                 >
-                  <Plus className="w-4 h-4 text-emerald-400" />
-                  <span>{showNewWorldPanel ? 'Hide New World Options' : 'Create New World'}</span>
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             )}
 
-            {showNewWorldPanel && (
-              <div className="p-3.5 rounded bg-[#09101a] border border-white/12 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-200">
-                    {savedWorld ? 'New World Mode' : 'Choose Game Mode'}
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {savedWorld ? 'Replaces current save' : 'Changeable in Settings'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMode('survival')}
-                    className={`py-2.5 px-3 rounded text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                      selectedMode === 'survival'
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-[#1a2433] text-slate-300 hover:bg-[#233145]'
-                    }`}
-                  >
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>Survival</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedMode('creative')}
-                    className={`py-2.5 px-3 rounded text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
-                      selectedMode === 'creative'
-                        ? 'bg-amber-400 text-slate-950'
-                        : 'bg-[#1a2433] text-slate-300 hover:bg-[#233145]'
-                    }`}
-                  >
-                    <Feather className="w-3.5 h-3.5" />
-                    <span>Creative</span>
-                  </button>
-                </div>
-
-                <p className="text-[11px] text-slate-300 leading-snug">
-                  {MODE_DESCRIPTIONS[selectedMode]}
-                </p>
-
-                <div className="flex items-center gap-2">
+            {/* Create New World panel */}
+            {showNewWorldPanel ? (
+              <div className="p-3.5 sm:p-4 rounded bg-[#09101a] border border-white/12 space-y-3 overflow-y-auto">
+                <div className="space-y-1">
+                  <label htmlFor="bv-world-name" className="block text-xs font-semibold text-slate-200">
+                    World Name
+                  </label>
                   <input
+                    id="bv-world-name"
                     type="text"
-                    inputMode="numeric"
-                    placeholder="Optional seed (e.g. 42088)"
-                    value={seedText}
-                    onChange={(e) => setSeedText(e.target.value)}
-                    className="flex-1 min-w-0 px-2.5 py-2 rounded bg-[#111a27] border border-white/12 text-xs text-white placeholder-slate-400 outline-none focus:border-emerald-400 font-mono-num"
+                    maxLength={40}
+                    placeholder={`World ${worlds.length + 1}`}
+                    value={worldName}
+                    onChange={(e) => setWorldName(e.target.value)}
+                    className="w-full px-3 py-2.5 rounded bg-[#111a27] border border-white/12 text-xs sm:text-sm text-white placeholder-slate-400 outline-none focus:border-emerald-400"
                   />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">Game Mode</span>
+                    <span className="text-[11px] text-slate-400">
+                      Creates an independent world · existing worlds stay saved
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMode('survival')}
+                      className={`py-2.5 px-3 min-h-[40px] rounded text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                        selectedMode === 'survival'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-[#1a2433] text-slate-300 hover:bg-[#233145]'
+                      }`}
+                    >
+                      <Shield className="w-4 h-4" />
+                      <span>Survival</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMode('creative')}
+                      className={`py-2.5 px-3 min-h-[40px] rounded text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                        selectedMode === 'creative'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-[#1a2433] text-slate-300 hover:bg-[#233145]'
+                      }`}
+                    >
+                      <Feather className="w-4 h-4" />
+                      <span>Creative</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-snug">
+                    {MODE_DESCRIPTIONS[selectedMode]}
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <label htmlFor="bv-world-seed" className="block text-xs font-semibold text-slate-200">
+                      Optional Seed
+                    </label>
+                    <input
+                      id="bv-world-seed"
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Leave blank for random (e.g. 42088)"
+                      value={seedText}
+                      onChange={(e) => setSeedText(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded bg-[#111a27] border border-white/12 text-xs text-white placeholder-slate-400 outline-none focus:border-emerald-400 font-mono-num"
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={handleStartNew}
-                    className="px-4 py-2 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer"
+                    className="px-5 py-2.5 min-h-[40px] rounded bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer"
                   >
-                    {savedWorld ? 'Create' : `Play ${selectedMode === 'creative' ? 'Creative' : 'Survival'}`}
+                    Create & Play
                   </button>
                 </div>
+              </div>
+            ) : (
+              /* Scrollable Saved Worlds List */
+              <div className="overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0">
+                {worlds.map((world) => {
+                  const mode = normalizeGameMode(world.gameMode);
+                  const isActive = world.id === activeWorldId;
+                  const isConfirmingDelete = confirmDeleteId === world.id;
+
+                  return (
+                    <div
+                      key={world.id}
+                      className={`flex items-center gap-3 p-2.5 rounded-md border transition-colors ${
+                        world.corrupted
+                          ? 'bg-rose-950/35 border-rose-500/35'
+                          : isActive
+                            ? 'bg-[#122033] border-emerald-500/40'
+                            : 'bg-[#0b131f] border-white/10 hover:border-white/22'
+                      }`}
+                    >
+                      {/* Thumbnail */}
+                      <div className="w-24 sm:w-28 aspect-video rounded overflow-hidden bg-[#060b12] border border-white/10 shrink-0">
+                        <WorldPreviewThumb world={world} />
+                      </div>
+
+                      {/* Metadata */}
+                      <div className="flex-1 min-w-0 space-y-0.5">
+                        <div className="flex items-baseline gap-2 min-w-0">
+                          <span className="font-display font-bold text-sm sm:text-base text-white truncate">
+                            {world.name}
+                          </span>
+                          {isActive && !world.corrupted && (
+                            <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
+                              Last Played
+                            </span>
+                          )}
+                        </div>
+
+                        {world.corrupted ? (
+                          <p className="text-[11px] text-rose-200 leading-snug line-clamp-2">
+                            {world.errorMessage || 'Save data could not be read. Preserved for recovery.'}
+                          </p>
+                        ) : (
+                          <>
+                            <div className="text-[11px] sm:text-xs text-slate-300 font-mono-num truncate">
+                              <span
+                                className={
+                                  mode === 'creative'
+                                    ? 'text-amber-300 font-semibold'
+                                    : 'text-emerald-300 font-semibold'
+                                }
+                              >
+                                {mode === 'creative' ? 'Creative' : 'Survival'}
+                              </span>
+                              {' · '}Day {world.dayCount} · Seed {world.seed}
+                            </div>
+                            <div className="text-[10px] sm:text-[11px] text-slate-400 font-mono-num truncate">
+                              {world.modifiedBlockCount} blocks edited · {formatLastPlayed(world.lastPlayedAt)}
+                              {world.source === 'backup' ? ' · Recovered backup' : ''}
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Actions */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isConfirmingDelete ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteWorld(world.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="px-2.5 py-2 min-h-[36px] rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2.5 py-2 min-h-[36px] rounded bg-[#1c283a] hover:bg-[#273750] text-slate-200 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onPlayWorld(world.id)}
+                              className={`px-3 sm:px-4 py-2 min-h-[36px] rounded text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                                world.corrupted
+                                  ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                                  : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                              }`}
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>{world.corrupted ? 'Recover' : 'Play'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(world.id)}
+                              aria-label={`Delete ${world.name}`}
+                              title={`Delete ${world.name}`}
+                              className="p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded bg-[#1a2433] hover:bg-rose-950/80 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GRAPHICS_PRESETS } from './graphicsProfile';
 import { GraphicsQuality, WeatherMode } from './types';
 
-// Reusable colors to avoid GC in render loop
+// Reusable colors/vectors to avoid GC in render loop
 const _skyColor = new THREE.Color();
 const _sunColor = new THREE.Color();
 const _hemiSky = new THREE.Color();
@@ -10,21 +10,34 @@ const _hemiGround = new THREE.Color();
 const _horizonGlow = new THREE.Color();
 const _zenithColor = new THREE.Color();
 const _tmpVertColor = new THREE.Color();
+const _underwaterFogColor = new THREE.Color();
+const _caveFogColor = new THREE.Color('#121824');
+const _caveHemiSky = new THREE.Color('#303d52');
+const _caveHemiGround = new THREE.Color('#1b1d26');
+const _warmBounceGround = new THREE.Color('#666d4a');
+const _nightGround = new THREE.Color('#142038');
+const _underwaterSunTint = new THREE.Color('#56c8e6');
+const _underwaterHemiSky = new THREE.Color('#3aa3c7');
+const _underwaterHemiGround = new THREE.Color('#0c384d');
 const _dummy = new THREE.Object3D();
 
-const COLOR_DAY_SKY = new THREE.Color('#80c8ff');
-const COLOR_DAY_ZENITH = new THREE.Color('#2768cf');
-const COLOR_DAWN_SKY = new THREE.Color('#ff9d63');
-const COLOR_DAWN_ZENITH = new THREE.Color('#3b427d');
-const COLOR_DUSK_HORIZON = new THREE.Color('#ff7b54');
-const COLOR_NIGHT_SKY = new THREE.Color('#101d3a');
-const COLOR_NIGHT_ZENITH = new THREE.Color('#040812');
-const COLOR_RAIN_SKY = new THREE.Color('#5a6d82');
-const COLOR_RAIN_ZENITH = new THREE.Color('#364454');
+const COLOR_DAY_SKY = new THREE.Color('#7bc6ff');
+const COLOR_DAY_ZENITH = new THREE.Color('#2364d2');
+const COLOR_DAWN_SKY = new THREE.Color('#ffa060');
+const COLOR_DAWN_ZENITH = new THREE.Color('#3f4685');
+const COLOR_DUSK_HORIZON = new THREE.Color('#ff734a');
+const COLOR_NIGHT_SKY = new THREE.Color('#101d3b');
+const COLOR_NIGHT_ZENITH = new THREE.Color('#040915');
+const COLOR_RAIN_SKY = new THREE.Color('#5c6f85');
+const COLOR_RAIN_ZENITH = new THREE.Color('#354457');
 
-const COLOR_SUN_DAY = new THREE.Color('#fff6e0');
-const COLOR_SUN_DAWN = new THREE.Color('#ff9b52');
-const COLOR_MOON_LIGHT = new THREE.Color('#8ab4f2');
+const COLOR_UW_DAY = new THREE.Color('#136987');
+const COLOR_UW_DUSK = new THREE.Color('#144d63');
+const COLOR_UW_NIGHT = new THREE.Color('#062436');
+
+const COLOR_SUN_DAY = new THREE.Color('#fff3d1');
+const COLOR_SUN_DAWN = new THREE.Color('#ff984a');
+const COLOR_MOON_LIGHT = new THREE.Color('#8cb7f5');
 
 function createRadialGlowTexture(innerHex: string, outerHex: string): THREE.CanvasTexture {
   const size = 128;
@@ -85,31 +98,47 @@ export class EnvironmentSystem {
   private fireflyCount = 42;
   private forceFireflies = false;
 
+  private maxTorchLights = 8;
   private torchLights: THREE.PointLight[] = [];
+  private heldTorchLight: THREE.PointLight;
+  private topTorchPos: THREE.Vector3[] = [];
+  private topTorchDist: number[] = [];
+
   private fog: THREE.Fog;
   private quality: GraphicsQuality = 'medium';
   private isSoftwareGl: boolean;
+  private maxGpuTexSize = 2048;
   private cloudDetailEnabled = true;
   private customSkyTint: THREE.Color | null = null;
   private elapsedSec = 0;
 
   public currentDayFactor = 1;
-  public currentSunColor = new THREE.Color('#fff6e0');
+  public currentSunColor = new THREE.Color('#fff3d1');
+  public currentSkyColor = new THREE.Color('#7bc6ff');
+  public currentSunDir = new THREE.Vector3(0.45, 0.82, -0.3).normalize();
+  public currentSkyExposure = 1;
+  public currentUnderwaterBlend = 0;
 
-  constructor(scene: THREE.Scene, quality: GraphicsQuality, isSoftwareGl: boolean) {
+  constructor(
+    scene: THREE.Scene,
+    quality: GraphicsQuality,
+    isSoftwareGl: boolean,
+    maxGpuTexSize = 2048
+  ) {
     this.scene = scene;
     this.quality = quality;
     this.isSoftwareGl = isSoftwareGl;
+    this.maxGpuTexSize = maxGpuTexSize;
 
-    this.fog = new THREE.Fog('#78c0f8', 28, 68);
+    this.fog = new THREE.Fog('#7bc6ff', 30, 68);
     this.scene.fog = this.fog;
-    this.scene.background = new THREE.Color('#78c0f8');
+    this.scene.background = new THREE.Color('#7bc6ff');
 
-    // Warm/cool directional sun + hemisphere sky/ground fill
-    this.hemiLight = new THREE.HemisphereLight('#addaff', '#5c5346', 0.78);
+    // Warm sunlit directional key + cool sky / warm foliage ground bounce hemisphere fill
+    this.hemiLight = new THREE.HemisphereLight('#b5dcff', '#666d4a', 0.86);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#fff6e0', 1.55);
+    this.sunLight = new THREE.DirectionalLight('#fff3d1', 1.65);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -187,7 +216,7 @@ export class EnvironmentSystem {
     this.skyGroup.add(this.stars);
 
     // 2-Layer Volumetric-Look Voxel Clouds
-    const maxClouds = 44;
+    const maxClouds = 48;
     const cloudLowGeo = new THREE.BoxGeometry(1, 2.0, 1);
     const cloudLowMat = new THREE.MeshLambertMaterial({
       color: '#f8fafc',
@@ -282,14 +311,26 @@ export class EnvironmentSystem {
     this.fireflyMesh.frustumCulled = false;
     this.scene.add(this.fireflyMesh);
 
-    // Pooled warm torch lights (3 nearest active torches)
-    for (let i = 0; i < 3; i++) {
-      const tl = new THREE.PointLight('#ffaa44', 0, 14, 1.7);
+    // Pooled warm torch/lantern/lamp lights (up to 8 nearest active light sources, zero GC)
+    for (let i = 0; i < this.maxTorchLights; i++) {
+      const tl = new THREE.PointLight('#ffab48', 0, 16, 1.6);
       this.scene.add(tl);
       this.torchLights.push(tl);
+      this.topTorchPos.push(new THREE.Vector3());
+      this.topTorchDist.push(Infinity);
     }
 
+    // Dedicated warm glow when player carries a torch/lantern/lamp in caves or at night
+    this.heldTorchLight = new THREE.PointLight('#ffbc66', 0, 12, 1.5);
+    this.scene.add(this.heldTorchLight);
+
     this.configureShadowQuality(quality);
+  }
+
+  public setMaxGpuTexSize(size: number) {
+    if (size >= 512) {
+      this.maxGpuTexSize = size;
+    }
   }
 
   public setCloudDetail(enabled: boolean) {
@@ -316,7 +357,9 @@ export class EnvironmentSystem {
     const allowShadows = !this.isSoftwareGl && preset.shadowsEnabled;
     this.sunLight.castShadow = allowShadows;
 
-    const mapSize = preset.shadowMapSize;
+    // Clamp shadow map resolution safely to GPU capability (keeps Android stable & Ultra crisp)
+    const maxSafe = Math.max(512, Math.min(4096, this.maxGpuTexSize));
+    const mapSize = Math.min(preset.shadowMapSize, maxSafe);
     if (this.sunLight.shadow.mapSize.width !== mapSize) {
       this.sunLight.shadow.mapSize.width = mapSize;
       this.sunLight.shadow.mapSize.height = mapSize;
@@ -331,9 +374,11 @@ export class EnvironmentSystem {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 160;
-    this.sunLight.shadow.bias = quality === 'ultra' ? -0.00035 : -0.0005;
-    this.sunLight.shadow.normalBias = quality === 'ultra' ? 0.025 : 0.032;
+    this.sunLight.shadow.camera.far = 170;
+    this.sunLight.shadow.bias =
+      quality === 'ultra' ? -0.0003 : quality === 'high' ? -0.00042 : -0.0006;
+    this.sunLight.shadow.normalBias =
+      quality === 'ultra' ? 0.022 : quality === 'high' ? 0.028 : 0.04;
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
     // Fog range matches view distance cleanly
@@ -341,8 +386,8 @@ export class EnvironmentSystem {
     this.fog.far = preset.fogFar;
 
     this.sunHalo.visible = preset.skyGlow;
-    this.cloudsLowMesh.count = preset.cloudCount;
-    this.cloudsHighMesh.count = preset.cloudCount;
+    this.cloudsLowMesh.count = Math.min(preset.cloudCount, this.cloudLowOffsets.length);
+    this.cloudsHighMesh.count = Math.min(preset.cloudCount, this.cloudHighOffsets.length);
     this.cloudsHighMesh.visible = this.cloudDetailEnabled && preset.cloudLayers === 2;
     this.activeRainCount = preset.rainCount;
     this.rainMesh.geometry.setDrawRange(0, this.activeRainCount * 2);
@@ -370,9 +415,27 @@ export class EnvironmentSystem {
     dt: number,
     playerPos: THREE.Vector3,
     torchPositions: THREE.Vector3[],
-    advanceTime: boolean
+    advanceTime: boolean,
+    skyExposureTarget = 1,
+    underwaterTarget = 0,
+    heldLightActive = false
   ) {
     this.elapsedSec += dt;
+    const preset = GRAPHICS_PRESETS[this.quality];
+
+    // Smoothly damp sky-exposure (caves/indoors) and underwater submersion transitions
+    const dampDt = dt > 0 ? dt : 1;
+    this.currentSkyExposure =
+      dt > 0
+        ? THREE.MathUtils.damp(this.currentSkyExposure, skyExposureTarget, 5.5, dampDt)
+        : skyExposureTarget;
+    this.currentUnderwaterBlend =
+      dt > 0
+        ? THREE.MathUtils.damp(this.currentUnderwaterBlend, underwaterTarget, 8.0, dampDt)
+        : underwaterTarget;
+
+    const skyExp = THREE.MathUtils.clamp(this.currentSkyExposure, 0, 1);
+    const uw = THREE.MathUtils.clamp(this.currentUnderwaterBlend, 0, 1);
 
     if (advanceTime) {
       this.timeOfDay += dt / this.dayDurationSeconds;
@@ -408,34 +471,39 @@ export class EnvironmentSystem {
     this.moonMesh.position.set(-sunHoriz * orbitR, -sunElev * orbitR + 18, 30);
     this.moonMesh.lookAt(playerPos.x, 18, playerPos.z);
 
-    // Smooth atmospheric ramps for dawn, crisp day, amber sunset, twilight & moonlit night
+    // Smooth atmospheric ramps for Warm sunlit Vibrant Voxels (dawn, day, amber sunset & moonlit night)
     const dayFactor = THREE.MathUtils.clamp((sunElev + 0.2) / 0.48, 0, 1);
-    const duskFactor = Math.exp(-Math.pow((sunElev - 0.04) / 0.22, 2));
+    const duskFactor = Math.exp(-Math.pow((sunElev - 0.04) / 0.24, 2));
     this.currentDayFactor = dayFactor;
 
     const baseDaySky = this.customSkyTint ?? COLOR_DAY_SKY;
     _skyColor.copy(COLOR_NIGHT_SKY).lerp(baseDaySky, dayFactor);
-    _horizonGlow.copy(COLOR_DAWN_SKY).lerp(COLOR_DUSK_HORIZON, this.timeOfDay > 0.5 ? 0.55 : 0.0);
-    _skyColor.lerp(_horizonGlow, duskFactor * 0.72);
+    _horizonGlow.copy(COLOR_DAWN_SKY).lerp(COLOR_DUSK_HORIZON, this.timeOfDay > 0.5 ? 0.58 : 0.0);
+    _skyColor.lerp(_horizonGlow, duskFactor * 0.76);
     _zenithColor.copy(COLOR_NIGHT_ZENITH).lerp(COLOR_DAY_ZENITH, dayFactor);
-    _zenithColor.lerp(COLOR_DAWN_ZENITH, duskFactor * 0.55);
+    _zenithColor.lerp(COLOR_DAWN_ZENITH, duskFactor * 0.58);
 
     if (this.isRaining) {
-      const rainMix = 0.56 * dayFactor + 0.22;
+      const rainMix = 0.54 * dayFactor + 0.22;
       _skyColor.lerp(COLOR_RAIN_SKY, rainMix);
       _zenithColor.lerp(COLOR_RAIN_ZENITH, rainMix);
     }
 
-    if (this.scene.background instanceof THREE.Color) {
-      this.scene.background.copy(_skyColor);
-    }
-    this.fog.color.copy(_skyColor);
+    // Export clean outdoor sky reflection color for water Fresnel shader before fog darkening
+    this.currentSkyColor.copy(_skyColor);
 
-    // Sun halo warms and expands near sunrise/sunset
-    const haloScale = 38 + duskFactor * 24;
+    // Sun halo warms and expands near sunrise/sunset; fades naturally in caves & underwater
+    const haloScale = (this.quality === 'ultra' ? 46 : 40) + duskFactor * 26;
     this.sunHalo.scale.set(haloScale, haloScale, 1);
     this.sunHaloMat.opacity =
-      THREE.MathUtils.clamp((dayFactor * 0.65 + duskFactor * 0.45) * (this.isRaining ? 0.25 : 1), 0, 0.92);
+      THREE.MathUtils.clamp(
+        (dayFactor * 0.7 + duskFactor * 0.48) *
+          (this.isRaining ? 0.22 : 1) *
+          skyExp *
+          (1 - uw * 0.92),
+        0,
+        0.94
+      );
     this.sunHaloMat.color.copy(COLOR_SUN_DAY).lerp(COLOR_SUN_DAWN, duskFactor * 0.85);
 
     // Update sky dome vertical gradient (horizon band -> mid sky -> deep zenith)
@@ -443,11 +511,14 @@ export class EnvironmentSystem {
     for (let i = 0; i < this.skyDomePosAttr.count; i++) {
       const py = this.skyDomePosAttr.getY(i);
       const t = THREE.MathUtils.clamp(py / 122, 0, 1);
-      const smooth = Math.pow(t, 0.68);
+      const smooth = Math.pow(t, 0.66);
       _tmpVertColor.copy(_skyColor).lerp(_zenithColor, smooth);
-      if (duskFactor > 0.04 && py > -10 && py < 45) {
-        const band = Math.exp(-Math.pow((py - 8) / 22, 2)) * duskFactor * 0.32;
+      if (duskFactor > 0.04 && py > -10 && py < 48) {
+        const band = Math.exp(-Math.pow((py - 8) / 22, 2)) * duskFactor * 0.36;
         _tmpVertColor.lerp(_horizonGlow, band);
+      }
+      if (uw > 0.02) {
+        _tmpVertColor.lerp(COLOR_UW_DAY, uw * 0.88);
       }
       cArr[i * 3] = _tmpVertColor.r;
       cArr[i * 3 + 1] = _tmpVertColor.g;
@@ -455,9 +526,9 @@ export class EnvironmentSystem {
     }
     this.skyDomeColorAttr.needsUpdate = true;
 
-    // Stars visible at night when clear
+    // Stars visible at night when clear and above water / outdoors
     this.starMaterial.opacity = THREE.MathUtils.clamp(
-      (1 - dayFactor * 1.35) * (this.isRaining ? 0.16 : 0.95),
+      (1 - dayFactor * 1.35) * (this.isRaining ? 0.14 : 0.96) * skyExp * (1 - uw),
       0,
       1
     );
@@ -472,34 +543,91 @@ export class EnvironmentSystem {
     const tz = Math.floor(playerPos.z);
     this.sunLight.target.position.set(tx, ty, tz);
     this.sunLight.position.set(tx + lx, ty + ly, tz + lz);
+    this.currentSunDir.set(lx, ly, lz).normalize();
+
+    const sunCaustic =
+      uw > 0.02 && preset.underwaterCaustics
+        ? 1 + (Math.sin(this.elapsedSec * 2.2) * 0.07 + Math.cos(this.elapsedSec * 3.1) * 0.05) * uw
+        : 1;
 
     if (isDayLight) {
       _sunColor.copy(COLOR_SUN_DAY).lerp(COLOR_SUN_DAWN, duskFactor * 0.78);
+      if (uw > 0.01) _sunColor.lerp(_underwaterSunTint, uw * 0.78);
       this.sunLight.color.copy(_sunColor);
       this.currentSunColor.copy(_sunColor);
-      this.sunLight.intensity = (0.38 + dayFactor * 1.32) * (this.isRaining ? 0.56 : 1.0);
+      const baseSunInt = (0.44 + dayFactor * 1.38) * (this.isRaining ? 0.56 : 1.0);
+      // Smoothly attenuate direct sunlight indoors & underground so roofs & caves feel real
+      const enclosedScale = 0.06 + skyExp * 0.94;
+      this.sunLight.intensity = baseSunInt * enclosedScale * (1 - uw * 0.36) * sunCaustic;
     } else {
-      this.sunLight.color.copy(COLOR_MOON_LIGHT);
-      this.currentSunColor.copy(COLOR_MOON_LIGHT);
-      this.sunLight.intensity = 0.38;
+      _sunColor.copy(COLOR_MOON_LIGHT);
+      if (uw > 0.01) _sunColor.lerp(_underwaterSunTint, uw * 0.55);
+      this.sunLight.color.copy(_sunColor);
+      this.currentSunColor.copy(_sunColor);
+      const enclosedScale = 0.08 + skyExp * 0.92;
+      this.sunLight.intensity = 0.42 * enclosedScale * (1 - uw * 0.32);
     }
 
-    _hemiSky.copy(_skyColor).offsetHSL(0, -0.08, 0.16);
-    _hemiGround.set('#504538').lerp(new THREE.Color('#141f36'), 1 - dayFactor);
+    // Hemisphere ambient fill: Warm sunlit bounce outdoors <-> Balanced moody dark in caves <-> Aqua underwater
+    _hemiSky.copy(_skyColor).offsetHSL(0, -0.06, 0.17);
+    _hemiGround.copy(_warmBounceGround).lerp(_nightGround, 1 - dayFactor);
+
+    // Blend smoothly toward balanced moody cavern ambient inside enclosed spaces/caves
+    const caveBlend = 1 - skyExp;
+    _hemiSky.lerp(_caveHemiSky, caveBlend * 0.88);
+    _hemiGround.lerp(_caveHemiGround, caveBlend * 0.86);
+
+    if (uw > 0.01) {
+      _hemiSky.lerp(_underwaterHemiSky, uw * 0.86);
+      _hemiGround.lerp(_underwaterHemiGround, uw * 0.88);
+    }
+
     this.hemiLight.color.copy(_hemiSky);
     this.hemiLight.groundColor.copy(_hemiGround);
-    this.hemiLight.intensity = (0.32 + dayFactor * 0.56) * (this.isRaining ? 0.82 : 1.0);
+    const outdoorHemi = (0.36 + dayFactor * 0.56) * (this.isRaining ? 0.82 : 1.0);
+    // Cave floor stays readable (~0.42 moody dark) so warm torches pop dramatically without pitch-black misery
+    const caveHemi = 0.42;
+    const blendedHemi = THREE.MathUtils.lerp(caveHemi, outdoorHemi, skyExp);
+    this.hemiLight.intensity =
+      THREE.MathUtils.lerp(blendedHemi, blendedHemi * 0.86 + 0.14, uw) * sunCaustic;
 
-    // Drift 2-layer clouds around player
+    // Blend scene background & distance fog: Outdoor Sky <-> Cave Mist <-> Underwater Emerald-Teal Fog
+    _underwaterFogColor
+      .copy(COLOR_UW_NIGHT)
+      .lerp(COLOR_UW_DAY, dayFactor)
+      .lerp(COLOR_UW_DUSK, duskFactor * 0.45);
+    _skyColor.lerp(_caveFogColor, caveBlend * 0.9);
+    if (uw > 0.01) {
+      _skyColor.lerp(_underwaterFogColor, uw);
+    }
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(_skyColor);
+    }
+    this.fog.color.copy(_skyColor);
+
+    const baseNear = preset.fogFar * 0.44;
+    const baseFar = preset.fogFar;
+    const caveNear = THREE.MathUtils.lerp(8, baseNear, skyExp);
+    const caveFar = THREE.MathUtils.lerp(Math.min(40, baseFar * 0.58), baseFar, skyExp);
+    const uwNear = 1.6;
+    const uwFar = this.quality === 'ultra' ? 28 : this.quality === 'high' ? 25 : this.quality === 'medium' ? 21 : 17;
+    this.fog.near = THREE.MathUtils.lerp(caveNear, uwNear, uw);
+    this.fog.far = THREE.MathUtils.lerp(caveFar, uwFar, uw);
+
+    // Drift 2-layer sunlit clouds around player (fade gently when underwater)
+    const cloudFade = 1 - uw * 0.92;
     const cloudLowMat = this.cloudsLowMesh.material as THREE.MeshLambertMaterial;
     const cloudHighMat = this.cloudsHighMesh.material as THREE.MeshLambertMaterial;
-    cloudLowMat.color.set('#f8fafc').lerp(_horizonGlow, duskFactor * 0.42);
-    cloudLowMat.color.lerp(new THREE.Color('#2d3a50'), (1 - dayFactor) * 0.82);
-    cloudHighMat.color.set('#ffffff').lerp(_horizonGlow, duskFactor * 0.52);
-    cloudHighMat.color.lerp(new THREE.Color('#3b4c68'), (1 - dayFactor) * 0.78);
+    cloudLowMat.color.set('#fffdf6').lerp(_horizonGlow, duskFactor * 0.46);
+    cloudLowMat.color.lerp(new THREE.Color('#2d3a50'), (1 - dayFactor) * 0.8);
+    cloudLowMat.opacity = 0.9 * cloudFade;
+    cloudHighMat.color.set('#ffffff').lerp(_horizonGlow, duskFactor * 0.54);
+    cloudHighMat.color.lerp(new THREE.Color('#3b4c68'), (1 - dayFactor) * 0.76);
+    cloudHighMat.opacity = 0.64 * cloudFade;
     if (this.isRaining) {
-      cloudLowMat.color.lerp(new THREE.Color('#64748b'), 0.6);
-      cloudHighMat.color.lerp(new THREE.Color('#475569'), 0.6);
+      cloudLowMat.color.lerp(new THREE.Color('#64748b'), 0.58);
+      cloudHighMat.color.lerp(new THREE.Color('#475569'), 0.58);
     }
 
     const lowCount = this.cloudsLowMesh.count;
@@ -528,9 +656,9 @@ export class EnvironmentSystem {
       this.cloudsHighMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Update rain streaks
-    this.rainMesh.visible = this.isRaining;
-    if (this.isRaining) {
+    // Rain streaks visible only outdoors & above water
+    this.rainMesh.visible = this.isRaining && skyExp > 0.35 && uw < 0.25;
+    if (this.rainMesh.visible) {
       this.rainMesh.position.set(playerPos.x, playerPos.y - 4, playerPos.z);
       const posAttr = this.rainMesh.geometry.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
@@ -554,14 +682,15 @@ export class EnvironmentSystem {
     }
 
     // Ambient floating fireflies at dusk/night or sunlit pollen specks on High/Ultra
-    const preset = GRAPHICS_PRESETS[this.quality];
-    const showFf = !this.isRaining && (preset.ambientParticles || this.forceFireflies);
+    const showFf = !this.isRaining && uw < 0.2 && (preset.ambientParticles || this.forceFireflies);
     this.fireflyMesh.visible = showFf;
     if (showFf) {
       this.fireflyMesh.position.set(playerPos.x, playerPos.y + 1, playerPos.z);
-      this.fireflyMat.color.set(dayFactor < 0.55 || this.forceFireflies ? '#fde047' : '#fffbeb');
+      this.fireflyMat.color.set(
+        dayFactor < 0.55 || caveBlend > 0.45 || this.forceFireflies ? '#fde047' : '#fffbeb'
+      );
       this.fireflyMat.opacity =
-        (dayFactor < 0.55 || this.forceFireflies ? 0.72 : 0.34) *
+        (dayFactor < 0.55 || caveBlend > 0.45 || this.forceFireflies ? 0.72 : 0.34) *
         (0.8 + Math.sin(this.elapsedSec * 2.4) * 0.2);
       const attr = this.fireflyMesh.geometry.attributes.position as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
@@ -576,24 +705,59 @@ export class EnvironmentSystem {
       attr.needsUpdate = true;
     }
 
-    // Update 3 nearest torch PointLights with warm natural flicker
-    if (torchPositions.length > 0) {
-      const sorted = torchPositions
-        .map((p) => ({ p, d: p.distanceToSquared(playerPos) }))
-        .filter((item) => item.d < 38 * 38)
-        .sort((a, b) => a.d - b.d);
-
-      const flicker = 2.25 + Math.sin(performance.now() * 0.015) * 0.22;
-      for (let i = 0; i < this.torchLights.length; i++) {
-        if (i < sorted.length) {
-          this.torchLights[i].position.copy(sorted[i].p);
-          this.torchLights[i].intensity = flicker;
-        } else {
-          this.torchLights[i].intensity = 0;
+    // Zero-GC top-K nearest torch/lantern/lamp lights scaled by active quality preset
+    const activeSlots = Math.min(this.maxTorchLights, preset.torchLightCount);
+    const maxDistSq = 36 * 36;
+    for (let k = 0; k < activeSlots; k++) {
+      this.topTorchDist[k] = Infinity;
+    }
+    let found = 0;
+    for (let i = 0; i < torchPositions.length; i++) {
+      const tp = torchPositions[i];
+      const d = tp.distanceToSquared(playerPos);
+      if (d >= maxDistSq) continue;
+      let insertAt = -1;
+      for (let k = 0; k < activeSlots; k++) {
+        if (d < this.topTorchDist[k]) {
+          insertAt = k;
+          break;
         }
       }
+      if (insertAt !== -1) {
+        for (let k = activeSlots - 1; k > insertAt; k--) {
+          this.topTorchDist[k] = this.topTorchDist[k - 1];
+          this.topTorchPos[k].copy(this.topTorchPos[k - 1]);
+        }
+        this.topTorchDist[insertAt] = d;
+        this.topTorchPos[insertAt].copy(tp);
+        if (found < activeSlots) found++;
+      }
+    }
+
+    // Warm organic flicker per torch, lifted cleanly in dark caves & sealed rooms
+    const caveBoost = 1.0 + caveBlend * 0.42;
+    const uwDamp = 1 - uw * 0.4;
+    for (let i = 0; i < this.maxTorchLights; i++) {
+      const tl = this.torchLights[i];
+      if (i < found) {
+        const p = this.topTorchPos[i];
+        tl.position.copy(p);
+        const phase = p.x * 1.7 + p.z * 2.3 + i * 1.1;
+        const flick = 2.35 + Math.sin(this.elapsedSec * 7.5 + phase) * 0.18 + Math.cos(this.elapsedSec * 12.1 + phase) * 0.09;
+        tl.intensity = flick * caveBoost * uwDamp;
+      } else {
+        tl.intensity = 0;
+      }
+    }
+
+    // Warm dynamic held-torch / lantern / lamp hand light on Medium+
+    if (heldLightActive && preset.heldLightEnabled) {
+      this.heldTorchLight.position.set(playerPos.x, playerPos.y + 1.35, playerPos.z);
+      const handFlick = 1.45 + Math.sin(this.elapsedSec * 8.2) * 0.1;
+      const neededBoost = Math.max(caveBlend, 1 - dayFactor) * 0.85 + 0.35;
+      this.heldTorchLight.intensity = handFlick * neededBoost * (1 - uw * 0.55);
     } else {
-      for (const tl of this.torchLights) tl.intensity = 0;
+      this.heldTorchLight.intensity = 0;
     }
   }
 
