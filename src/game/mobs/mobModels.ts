@@ -23,7 +23,8 @@ export type MobAnimAction =
   | 'bow_draw'
   | 'fuse_swell'
   | 'pounce'
-  | 'rear_up';
+  | 'rear_up'
+  | 'fly';
 
 export interface MobRig {
   root: THREE.Group;
@@ -35,6 +36,7 @@ export interface MobRig {
   wings: THREE.Object3D[];
   tail?: THREE.Object3D;
   ears?: THREE.Object3D[];
+  orbitGroup?: THREE.Group;
   collarMesh?: THREE.Mesh;
   saddleMesh?: THREE.Mesh;
   woolMesh?: THREE.Mesh;
@@ -62,16 +64,21 @@ function makeMat(
     emissiveIntensity?: number;
   }
 ): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  const emissiveColor = opts?.emissive ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000);
+  const emissiveIntensity = opts?.emissiveIntensity ?? 0;
+  const mat = new THREE.MeshStandardMaterial({
     color: map ? 0xffffff : colorOrHex,
     map: map ?? null,
     roughness: opts?.roughness ?? 0.86,
     metalness: opts?.metalness ?? 0.04,
     transparent: opts?.transparent ?? false,
     opacity: opts?.opacity ?? 1,
-    emissive: opts?.emissive ? new THREE.Color(opts.emissive) : new THREE.Color(0x000000),
-    emissiveIntensity: opts?.emissiveIntensity ?? 0,
+    emissive: emissiveColor,
+    emissiveIntensity,
   });
+  mat.userData.baseEmissiveHex = emissiveColor.getHex();
+  mat.userData.baseEmissiveIntensity = emissiveIntensity;
+  return mat;
 }
 
 function makeBoxWithFace(
@@ -1004,6 +1011,821 @@ export function buildMobRig(
       headObj = core;
       break;
     }
+
+    // =========================================================================
+    // INFERNO CREATURE 1: CINDER STRIDER (tall stilt-walker with glowing back ridge)
+    // =========================================================================
+    case 'cinder_strider': {
+      const legH = 1.05;
+      baseBodyY = legH + 0.36;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, baseBodyY, 0);
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.72, 0.92), bodyMat);
+      bodyGroup.add(torso);
+
+      const coreGlowMat = makeMat('#f97316', undefined, {
+        emissive: '#fb923c',
+        emissiveIntensity: 0.9,
+        roughness: 0.3,
+      });
+      materials.push(coreGlowMat);
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.76), coreGlowMat);
+      ridge.position.set(0, 0.42, 0);
+      bodyGroup.add(ridge);
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      baseHeadY = legH + 0.42;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.56);
+      headGroup.add(makeBoxWithFace(0.62, 0.54, 0.42, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const crest = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.14), accentMat);
+        crest.position.set(sx * 0.28, 0.32, -0.04);
+        headGroup.add(crest);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      makeLeg(0.22, legH, 0.24, -0.28, legH, 0.04);
+      makeLeg(0.22, legH, 0.24, 0.28, legH, 0.04);
+      break;
+    }
+
+    // =========================================================================
+    // INFERNO CREATURE 2: ASH WRAITH (hovering horned soot spirit with tattered veil)
+    // =========================================================================
+    case 'ash_wraith': {
+      baseBodyY = 1.02;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, baseBodyY, 0);
+      const robe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.56, 0.92, 0.38),
+        makeMat(pal.body, bodyTex, { transparent: true, opacity: 0.88 })
+      );
+      bodyGroup.add(robe);
+      for (const sx of [-1, 1]) {
+        const wingPivot = new THREE.Group();
+        wingPivot.position.set(sx * 0.32, 0.18, -0.08);
+        const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, 0.44), accentMat);
+        shroud.position.y = -0.24;
+        wingPivot.add(shroud);
+        bodyGroup.add(wingPivot);
+        wings.push(wingPivot);
+      }
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      baseHeadY = 1.66;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.5, 0.52, 0.46, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.1), accentMat);
+        horn.position.set(sx * 0.24, 0.32, 0);
+        horn.rotation.z = sx * -0.35;
+        headGroup.add(horn);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      // Floating wisp arms
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.4, 1.24, 0.08);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.16), legMat);
+        arm.position.y = -0.24;
+        armPivot.rotation.x = -0.55;
+        armPivot.add(arm);
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+      break;
+    }
+
+    // =========================================================================
+    // INFERNO CREATURE 3: EMBER STALKER (sleek glowing-spine quadruped predator)
+    // =========================================================================
+    case 'ember_stalker': {
+      const legH = 0.48;
+      baseBodyY = legH + 0.26;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, baseBodyY, 0);
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.42, 1.06), bodyMat);
+      bodyGroup.add(torso);
+      const finMat = makeMat('#f59e0b', undefined, { emissive: '#f59e0b', emissiveIntensity: 0.78 });
+      materials.push(finMat);
+      for (let i = 0; i < 3; i++) {
+        const spine = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.18), finMat);
+        spine.position.set(0, 0.28, -0.32 + i * 0.32);
+        bodyGroup.add(spine);
+      }
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, 0.06, -0.54);
+      const tMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.56), finMat);
+      tMesh.position.z = -0.26;
+      tailPivot.add(tMesh);
+      bodyGroup.add(tailPivot);
+      tail = tailPivot;
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      baseHeadY = legH + 0.34;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.62);
+      headGroup.add(makeBoxWithFace(0.42, 0.36, 0.42, headBaseMat, faceMat));
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.26), snoutMat);
+      jaw.position.set(0, -0.1, 0.26);
+      headGroup.add(jaw);
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      makeLeg(0.16, legH, 0.16, -0.2, legH, 0.38);
+      makeLeg(0.16, legH, 0.16, 0.2, legH, 0.38);
+      makeLeg(0.16, legH, 0.16, -0.2, legH, -0.38);
+      makeLeg(0.16, legH, 0.16, 0.2, legH, -0.38);
+      break;
+    }
+
+    // =========================================================================
+    // INFERNO CREATURE 4: SULFUR HOPPER (ochre carapace amphibian-beetle)
+    // =========================================================================
+    case 'sulfur_hopper': {
+      const legH = 0.28;
+      baseBodyY = legH + 0.28;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, baseBodyY, 0);
+      bodyGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.46, 0.72), bodyMat));
+      const sacMat = makeMat('#fef08a', undefined, { emissive: '#ca8a04', emissiveIntensity: 0.65 });
+      materials.push(sacMat);
+      for (const sx of [-1, 1]) {
+        const sac = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.26), sacMat);
+        sac.position.set(sx * 0.2, 0.26, -0.06);
+        bodyGroup.add(sac);
+      }
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      baseHeadY = legH + 0.32;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.4);
+      headGroup.add(makeBoxWithFace(0.58, 0.36, 0.28, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      makeLeg(0.16, legH, 0.18, -0.3, legH, 0.2);
+      makeLeg(0.16, legH, 0.18, 0.3, legH, 0.2);
+      makeLeg(0.22, legH + 0.06, 0.3, -0.32, legH + 0.06, -0.2);
+      makeLeg(0.22, legH + 0.06, 0.3, 0.32, legH + 0.06, -0.2);
+      break;
+    }
+
+    // =========================================================================
+    // INFERNO CREATURE 5: CRIMSON CRAWLER (armored crystal crustacean, 6 legs)
+    // =========================================================================
+    case 'crimson_crawler': {
+      baseBodyY = 0.42;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, baseBodyY, 0);
+      bodyGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.42, 0.94), bodyMat));
+      const crysMat = makeMat('#fb7185', undefined, { emissive: '#e11d48', emissiveIntensity: 0.8 });
+      materials.push(crysMat);
+      for (const [cx, cy, cz] of [[-0.22, 0.28, -0.1], [0.22, 0.34, 0.08], [0, 0.42, -0.28]]) {
+        const sp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.16), crysMat);
+        sp.position.set(cx, cy, cz);
+        bodyGroup.add(sp);
+      }
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      baseHeadY = 0.42;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.56);
+      headGroup.add(makeBoxWithFace(0.54, 0.34, 0.32, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const claw = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.34), crysMat);
+        claw.position.set(sx * 0.24, -0.06, 0.24);
+        claw.rotation.y = sx * -0.25;
+        headGroup.add(claw);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const lz of [0.28, 0, -0.28]) {
+        makeLeg(0.26, 0.14, 0.14, -0.46, 0.32, lz);
+        makeLeg(0.26, 0.14, 0.14, 0.46, 0.32, lz);
+      }
+      break;
+    }
+
+    // =========================================================================
+    // INFERNO CREATURE 6: ABYSSAL RAY (bioluminescent gliding Infernal Ocean manta)
+    // =========================================================================
+    case 'abyssal_ray': {
+      baseBodyY = 0.36;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.set(0, baseBodyY, 0);
+      bodyGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.18, 0.96), bodyMat));
+      const finGlow = makeMat('#38bdf8', undefined, { emissive: '#0ea5e9', emissiveIntensity: 0.72 });
+      materials.push(finGlow);
+      for (const sx of [-1, 1]) {
+        const wPivot = new THREE.Group();
+        wPivot.position.set(sx * 0.34, 0, 0);
+        const wing = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.72), bodyMat);
+        wing.position.x = sx * 0.36;
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.56), finGlow);
+        tip.position.x = sx * 0.68;
+        wPivot.add(wing, tip);
+        bodyGroup.add(wPivot);
+        wings.push(wPivot);
+      }
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, 0, -0.48);
+      const tMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.92), finGlow);
+      tMesh.position.z = -0.46;
+      tailPivot.add(tMesh);
+      bodyGroup.add(tailPivot);
+      tail = tailPivot;
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      baseHeadY = 0.38;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.52);
+      headGroup.add(makeBoxWithFace(0.5, 0.18, 0.24, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+      break;
+    }
+
+    // =========================================================================
+    // INFERNO CREATURE 7: FROSTBOUND WARDEN (towering rime-ice sentinel)
+    // =========================================================================
+    case 'frostbound_warden': {
+      const legH = 0.88;
+      const torsoH = 0.92;
+      baseBodyY = legH + torsoH / 2;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.84, torsoH, 0.48), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const iceGlow = makeMat('#7dd3fc', undefined, { emissive: '#38bdf8', emissiveIntensity: 0.88 });
+      materials.push(iceGlow);
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.52), iceGlow);
+      core.position.set(0, baseBodyY + 0.08, 0);
+      visualRoot.add(core);
+
+      baseHeadY = legH + torsoH + 0.3;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.56, 0.56, 0.52, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.38, 0.14), iceGlow);
+        crown.position.set(sx * 0.26, 0.34, 0);
+        crown.rotation.z = sx * -0.18;
+        headGroup.add(crown);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.58, legH + torsoH - 0.12, 0);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.96, 0.28), legMat);
+        arm.position.y = -0.44;
+        const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.36), iceGlow);
+        pauldron.position.y = 0.14;
+        armPivot.add(arm, pauldron);
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+
+      makeLeg(0.3, legH, 0.3, -0.22, legH, 0);
+      makeLeg(0.3, legH, 0.3, 0.22, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: FLAREX (hovering core + orbiting ember rods)
+    // =========================================================================
+    case 'flarex': {
+      baseBodyY = 1.05;
+      const coreGlow = makeMat('#f59e0b', undefined, { emissive: '#fb923c', emissiveIntensity: 1.05 });
+      const rodGlow = makeMat('#fef08a', undefined, { emissive: '#f59e0b', emissiveIntensity: 0.92 });
+      const ringMat = makeMat('#431407');
+      materials.push(coreGlow, rodGlow, ringMat);
+
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.42), coreGlow);
+      core.position.y = baseBodyY;
+      visualRoot.add(core);
+      bodyObj = core;
+
+      baseHeadY = 1.62;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.54, 0.54, 0.54, headBaseMat, faceMat));
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.14, 0.62), ringMat);
+      crown.position.y = 0.26;
+      headGroup.add(crown);
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      const orbitGroup = new THREE.Group();
+      orbitGroup.position.set(0, baseBodyY + 0.1, 0);
+      const rodCount = 6;
+      for (let i = 0; i < rodCount; i++) {
+        const ang = (i / rodCount) * Math.PI * 2;
+        const r = i % 2 === 0 ? 0.78 : 0.62;
+        const rod = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.78, 0.14), rodGlow);
+        rod.position.set(Math.cos(ang) * r, (i % 2 === 0 ? 0.18 : -0.22), Math.sin(ang) * r);
+        rod.rotation.z = Math.sin(ang) * 0.18;
+        orbitGroup.add(rod);
+        arms.push(rod);
+      }
+      visualRoot.add(orbitGroup);
+      (visualRoot.userData as { orbitGroup?: THREE.Group }).orbitGroup = orbitGroup;
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: VARKUN (intelligent tusked Inferno humanoid)
+    // =========================================================================
+    case 'varkun': {
+      const legH = 0.72;
+      const torsoH = 0.72;
+      baseBodyY = legH + torsoH / 2;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.54, torsoH, 0.28), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const sashMat = makeMat('#eab308', undefined, { metalness: 0.45, roughness: 0.35 });
+      const bladeMat = makeMat('#fbbf24', undefined, { metalness: 0.6, roughness: 0.25 });
+      const tuskMat = makeMat('#fefce8');
+      materials.push(sashMat, bladeMat, tuskMat);
+
+      const belt = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.32), sashMat);
+      belt.position.set(0, legH + 0.12, 0);
+      visualRoot.add(belt);
+
+      baseHeadY = legH + torsoH + 0.28;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.52, 0.5, 0.48, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const tusk = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.18, 0.1), tuskMat);
+        tusk.position.set(sx * 0.2, -0.14, 0.26);
+        const ear = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.16), headBaseMat);
+        ear.position.set(sx * 0.3, 0.02, -0.02);
+        ear.rotation.z = sx * -0.4;
+        headGroup.add(tusk, ear);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.38, legH + torsoH - 0.08, 0);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.68, 0.22), legMat);
+        arm.position.y = -0.3;
+        const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.26), sashMat);
+        pauldron.position.y = 0.06;
+        armPivot.add(arm, pauldron);
+        if (sx === 1) {
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.62, 0.12), bladeMat);
+          blade.position.set(0, -0.58, 0.24);
+          blade.rotation.x = Math.PI * 0.35;
+          armPivot.add(blade);
+        }
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+      makeLeg(0.23, legH, 0.23, -0.14, legH, 0);
+      makeLeg(0.23, legH, 0.23, 0.14, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: KUMBARON (elite bastion warrior + cleaver)
+    // =========================================================================
+    case 'kumbaron': {
+      const legH = 0.78;
+      const torsoH = 0.82;
+      baseBodyY = legH + torsoH / 2;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.72, torsoH, 0.38), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const goldMat = makeMat('#f59e0b', undefined, { metalness: 0.62, roughness: 0.28, emissive: '#92400e', emissiveIntensity: 0.25 });
+      const cleaverMat = makeMat('#e5e7eb', undefined, { metalness: 0.78, roughness: 0.22 });
+      const hornMat = makeMat('#fef3c7');
+      materials.push(goldMat, cleaverMat, hornMat);
+
+      const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.36, 0.42), goldMat);
+      chestPlate.position.set(0, baseBodyY + 0.14, 0);
+      visualRoot.add(chestPlate);
+
+      baseHeadY = legH + torsoH + 0.3;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.56, 0.54, 0.52, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.32, 0.11), hornMat);
+        horn.position.set(sx * 0.28, 0.28, 0.04);
+        horn.rotation.z = sx * -0.45;
+        const tusk = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.2, 0.1), hornMat);
+        tusk.position.set(sx * 0.22, -0.15, 0.28);
+        headGroup.add(horn, tusk);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.5, legH + torsoH - 0.1, 0);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.78, 0.28), legMat);
+        arm.position.y = -0.34;
+        const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.28, 0.36), goldMat);
+        pauldron.position.y = 0.1;
+        armPivot.add(arm, pauldron);
+        if (sx === 1) {
+          const haft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 0.08), goldMat);
+          haft.position.set(0, -0.62, 0.28);
+          haft.rotation.x = Math.PI * 0.36;
+          const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.34), cleaverMat);
+          blade.position.set(0, -0.78, 0.54);
+          blade.rotation.x = Math.PI * 0.36;
+          armPivot.add(haft, blade);
+        }
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+      makeLeg(0.28, legH, 0.28, -0.19, legH, 0);
+      makeLeg(0.28, legH, 0.28, 0.19, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: KRATOS (horned skeletal fortress guardian)
+    // =========================================================================
+    case 'kratos': {
+      const legH = 0.96;
+      const torsoH = 0.88;
+      baseBodyY = legH + torsoH / 2;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, torsoH, 0.3), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const emberGlow = makeMat('#f97316', undefined, { emissive: '#ea580c', emissiveIntensity: 1.0 });
+      const bladeMat = makeMat('#27272a', undefined, { metalness: 0.7, roughness: 0.3, emissive: '#c2410c', emissiveIntensity: 0.35 });
+      materials.push(emberGlow, bladeMat);
+
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.42, 0.34), emberGlow);
+      core.position.set(0, baseBodyY + 0.04, 0);
+      visualRoot.add(core);
+
+      baseHeadY = legH + torsoH + 0.3;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.54, 0.54, 0.5, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.44, 0.12), emberGlow);
+        horn.position.set(sx * 0.28, 0.34, 0);
+        horn.rotation.z = sx * -0.32;
+        headGroup.add(horn);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.42, legH + torsoH - 0.1, 0);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.88, 0.18), legMat);
+        arm.position.y = -0.4;
+        const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.2, 0.28), bodyMat);
+        pauldron.position.y = 0.06;
+        armPivot.add(arm, pauldron);
+        if (sx === 1) {
+          const sword = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.05, 0.14), bladeMat);
+          sword.position.set(0, -0.78, 0.32);
+          sword.rotation.x = Math.PI * 0.34;
+          const edge = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.84, 0.04), emberGlow);
+          edge.position.set(0, -0.78, 0.39);
+          edge.rotation.x = Math.PI * 0.34;
+          armPivot.add(sword, edge);
+        }
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+      makeLeg(0.18, legH, 0.18, -0.17, legH, 0);
+      makeLeg(0.18, legH, 0.18, 0.17, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: GHAST (enormous floating sky specter + tendrils)
+    // =========================================================================
+    case 'ghast': {
+      baseBodyY = 1.85;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.y = baseBodyY;
+      bodyGroup.add(makeBoxWithFace(2.1, 2.0, 2.1, bodyMat, faceMat));
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+      headObj = bodyGroup;
+      baseHeadY = baseBodyY;
+
+      const tendrilMat = makeMat('#cbd5e1');
+      materials.push(tendrilMat);
+      for (let i = 0; i < 9; i++) {
+        const tx = ((i % 3) - 1) * 0.62;
+        const tz = (Math.floor(i / 3) - 1) * 0.62;
+        const len = 0.95 + (i % 3) * 0.28;
+        const pivot = new THREE.Group();
+        pivot.position.set(tx, -1.0, tz);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, len, 0.22), tendrilMat);
+        mesh.position.y = -len / 2;
+        pivot.add(mesh);
+        bodyGroup.add(pivot);
+        legs.push(pivot);
+      }
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: BOAROX (horned 4-legged fungal-forest beast)
+    // =========================================================================
+    case 'boarox': {
+      const legH = 0.46;
+      baseBodyY = legH + 0.42;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.72, 1.38), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const tuskMat = makeMat('#f5d0c5');
+      const maneMat = makeMat('#3f1d12');
+      materials.push(tuskMat, maneMat);
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 1.18), maneMat);
+      crest.position.set(0, baseBodyY + 0.42, 0.04);
+      visualRoot.add(crest);
+
+      baseHeadY = baseBodyY + 0.14;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.86);
+      headGroup.add(makeBoxWithFace(0.76, 0.56, 0.62, headBaseMat, faceMat));
+      for (const sx of [-1, 1]) {
+        const tusk = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.42, 0.14), tuskMat);
+        tusk.position.set(sx * 0.42, -0.02, 0.18);
+        tusk.rotation.z = sx * -0.45;
+        tusk.rotation.x = 0.3;
+        headGroup.add(tusk);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      makeLeg(0.26, legH, 0.26, -0.32, legH, 0.46);
+      makeLeg(0.26, legH, 0.26, 0.32, legH, 0.46);
+      makeLeg(0.26, legH, 0.26, -0.32, legH, -0.46);
+      makeLeg(0.26, legH, 0.26, 0.32, legH, -0.46);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: ASHWALKER (lava-striding plated dome creature)
+    // =========================================================================
+    case 'ashwalker': {
+      const legH = 0.92;
+      baseBodyY = legH + 0.34;
+      const domeGroup = new THREE.Group();
+      domeGroup.position.y = baseBodyY;
+      domeGroup.add(makeBoxWithFace(0.92, 0.68, 0.92, bodyMat, faceMat));
+
+      const emberPlate = makeMat('#fb923c', undefined, { emissive: '#ea580c', emissiveIntensity: 0.48 });
+      const bristleMat = makeMat('#fdba74');
+      materials.push(emberPlate, bristleMat);
+      for (const sx of [-1, 1]) {
+        const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.12), bristleMat);
+        b1.position.set(sx * 0.56, 0.14, 0.18);
+        b1.rotation.z = sx * -0.35;
+        const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.12), bristleMat);
+        b2.position.set(sx * 0.56, -0.06, -0.18);
+        b2.rotation.z = sx * -0.45;
+        domeGroup.add(b1, b2);
+      }
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.12, 0.98), emberPlate);
+      cap.position.y = 0.36;
+      domeGroup.add(cap);
+      visualRoot.add(domeGroup);
+      bodyObj = domeGroup;
+      headObj = domeGroup;
+      baseHeadY = baseBodyY;
+
+      makeLeg(0.24, legH, 0.24, -0.28, legH, 0);
+      makeLeg(0.24, legH, 0.24, 0.28, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: GRAVEMAW (undead Inferno humanoid)
+    // =========================================================================
+    case 'gravemaw': {
+      const legH = 0.72;
+      const torsoH = 0.72;
+      baseBodyY = legH + torsoH / 2;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.5, torsoH, 0.26), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const rotGlow = makeMat('#84cc16', undefined, { emissive: '#65a30d', emissiveIntensity: 0.65 });
+      materials.push(rotGlow);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.3), rotGlow);
+      rib.position.set(0, baseBodyY + 0.06, 0);
+      visualRoot.add(rib);
+
+      baseHeadY = legH + torsoH + 0.28;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.5, 0.5, 0.48, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.36, legH + torsoH - 0.08, 0);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.7, 0.2), legMat);
+        arm.position.y = -0.32;
+        armPivot.add(arm);
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+      makeLeg(0.22, legH, 0.22, -0.14, legH, 0);
+      makeLeg(0.22, legH, 0.22, 0.14, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: ENDERMEN (tall slender shadowy teleporter)
+    // =========================================================================
+    case 'endermen': {
+      const legH = 1.48;
+      const torsoH = 0.76;
+      baseBodyY = legH + torsoH / 2;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, torsoH, 0.26), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      baseHeadY = legH + torsoH + 0.28;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.52, 0.52, 0.52, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      for (const sx of [-1, 1]) {
+        const armPivot = new THREE.Group();
+        armPivot.position.set(sx * 0.34, legH + torsoH - 0.06, 0);
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.48, 0.14), legMat);
+        arm.position.y = -0.7;
+        armPivot.add(arm);
+        visualRoot.add(armPivot);
+        arms.push(armPivot);
+      }
+      makeLeg(0.14, legH, 0.14, -0.14, legH, 0);
+      makeLeg(0.14, legH, 0.14, 0.14, legH, 0);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: MEGLAROX (armored venomous Sulfur Marsh beast)
+    // =========================================================================
+    case 'meglarox': {
+      const legH = 0.34;
+      baseBodyY = legH + 0.32;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.5, 1.24), bodyMat);
+      torso.position.y = baseBodyY;
+      visualRoot.add(torso);
+      bodyObj = torso;
+
+      const venomGlow = makeMat('#a3e635', undefined, { emissive: '#84cc16', emissiveIntensity: 0.9 });
+      materials.push(venomGlow);
+      for (const sx of [-1, 1]) {
+        const sac = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.36), venomGlow);
+        sac.position.set(sx * 0.42, baseBodyY + 0.12, -0.12);
+        visualRoot.add(sac);
+      }
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, 0.92), venomGlow);
+      fin.position.set(0, baseBodyY + 0.36, -0.05);
+      visualRoot.add(fin);
+
+      baseHeadY = baseBodyY + 0.04;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0.78);
+      headGroup.add(makeBoxWithFace(0.64, 0.42, 0.54, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, baseBodyY - 0.06, -0.62);
+      const tMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.86), bodyMat);
+      tMesh.position.z = -0.43;
+      tailPivot.add(tMesh);
+      visualRoot.add(tailPivot);
+      tail = tailPivot;
+
+      makeLeg(0.22, legH, 0.22, -0.34, legH, 0.4);
+      makeLeg(0.22, legH, 0.22, 0.34, legH, 0.4);
+      makeLeg(0.22, legH, 0.22, -0.34, legH, -0.4);
+      makeLeg(0.22, legH, 0.22, 0.34, legH, -0.4);
+      break;
+    }
+
+    // =========================================================================
+    // APPROVED INFERNO ROSTER: DRACULA (ancient winged Inferno apex dragon)
+    // =========================================================================
+    case 'dracula': {
+      baseBodyY = 1.45;
+      const bodyGroup = new THREE.Group();
+      bodyGroup.position.y = baseBodyY;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(1.42, 1.05, 2.5), bodyMat);
+      bodyGroup.add(torso);
+
+      const magmaGlow = makeMat('#dc2626', undefined, { emissive: '#ef4444', emissiveIntensity: 0.95 });
+      const boneMat = makeMat('#27272a');
+      materials.push(magmaGlow, boneMat);
+
+      for (let i = -1; i <= 1; i++) {
+        const spine = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.42, 0.36), magmaGlow);
+        spine.position.set(0, 0.68, i * 0.68);
+        bodyGroup.add(spine);
+      }
+      const belly = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.16, 2.1), magmaGlow);
+      belly.position.set(0, -0.52, 0);
+      bodyGroup.add(belly);
+
+      // Sweeping bat wings
+      for (const sx of [-1, 1]) {
+        const wPivot = new THREE.Group();
+        wPivot.position.set(sx * 0.72, 0.32, 0.45);
+        const spar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.22), boneMat);
+        spar.position.x = sx * 1.3;
+        const membrane = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.08, 1.55), magmaGlow);
+        membrane.position.set(sx * 1.35, -0.04, -0.68);
+        const outerTip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 1.15), bodyMat);
+        outerTip.position.set(sx * 3.05, 0.08, -0.45);
+        wPivot.add(spar, membrane, outerTip);
+        bodyGroup.add(wPivot);
+        wings.push(wPivot);
+      }
+
+      // Long spiked tail
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, 0.04, -1.25);
+      const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.48, 1.6), bodyMat);
+      t1.position.z = -0.8;
+      const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 1.35), boneMat);
+      t2.position.z = -2.15;
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 0.65), magmaGlow);
+      tip.position.set(0, 0.18, -2.95);
+      tailPivot.add(t1, t2, tip);
+      bodyGroup.add(tailPivot);
+      tail = tailPivot;
+
+      visualRoot.add(bodyGroup);
+      bodyObj = bodyGroup;
+
+      // Neck & horned dragon head
+      baseHeadY = baseBodyY + 0.55;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 1.65);
+      const neck = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.62, 0.92), bodyMat);
+      neck.position.set(0, -0.18, -0.34);
+      const skull = makeBoxWithFace(0.96, 0.72, 1.05, headBaseMat, faceMat);
+      skull.position.set(0, 0.08, 0.32);
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.2, 0.86), magmaGlow);
+      jaw.position.set(0, -0.26, 0.44);
+      headGroup.add(neck, skull, jaw);
+      for (const sx of [-1, 1]) {
+        const horn = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.64, 0.18), magmaGlow);
+        horn.position.set(sx * 0.34, 0.52, 0.06);
+        horn.rotation.x = -0.45;
+        horn.rotation.z = sx * -0.2;
+        headGroup.add(horn);
+      }
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      makeLeg(0.34, 0.88, 0.34, -0.58, 0.92, 0.72);
+      makeLeg(0.34, 0.88, 0.34, 0.58, 0.92, 0.72);
+      makeLeg(0.36, 0.92, 0.36, -0.62, 0.96, -0.78);
+      makeLeg(0.36, 0.92, 0.36, 0.62, 0.96, -0.78);
+      break;
+    }
   }
 
   // Authentic Minecraft big-head Baby scaling
@@ -1025,6 +1847,7 @@ export function buildMobRig(
     wings,
     tail,
     ears,
+    orbitGroup: (visualRoot.userData as { orbitGroup?: THREE.Group }).orbitGroup,
     collarMesh,
     saddleMesh,
     woolMesh,
@@ -1091,9 +1914,10 @@ export function animateMobRig(
     }
   } else {
     for (const m of rig.materials) {
-      if (m !== rig.faceMaterial || !getPaletteForMob(profile.id, 'default').emissive) {
-        m.emissiveIntensity = 0;
-      }
+      const baseHex = typeof m.userData.baseEmissiveHex === 'number' ? m.userData.baseEmissiveHex : 0x000000;
+      const baseInt = typeof m.userData.baseEmissiveIntensity === 'number' ? m.userData.baseEmissiveIntensity : 0;
+      m.emissive.setHex(baseHex);
+      m.emissiveIntensity = baseInt;
     }
   }
 
@@ -1187,60 +2011,112 @@ export function animateMobRig(
   rig.head.rotation.x = damp(rig.head.rotation.x, targetHeadPitch, 11);
   rig.head.position.y = damp(rig.head.position.y, targetHeadY, 11);
 
-  // Chicken wings flutter rapidly when airborne or fleeing
+  // Wings / fins / ash-wraith shrouds / dracula dragon wings
   if (rig.wings.length === 2) {
-    const flapping = !onGround || action === 'flap' || action === 'run';
-    const angle = flapping ? 0.55 + Math.sin(animTime * 22) * 0.65 : 0.06;
-    rig.wings[0].rotation.z = damp(rig.wings[0].rotation.z, -angle, 18);
-    rig.wings[1].rotation.z = damp(rig.wings[1].rotation.z, angle, 18);
+    if (profile.archetype === 'dracula') {
+      const beat = Math.sin(animTime * (action === 'run' ? 5.6 : 3.4)) * 0.62 + 0.14;
+      rig.wings[0].rotation.z = damp(rig.wings[0].rotation.z, -beat, 12);
+      rig.wings[1].rotation.z = damp(rig.wings[1].rotation.z, beat, 12);
+    } else if (profile.archetype === 'abyssal_ray') {
+      const wave = Math.sin(animTime * (speedRatio > 0.2 ? 5.2 : 2.6)) * 0.28;
+      rig.wings[0].rotation.z = damp(rig.wings[0].rotation.z, wave, 10);
+      rig.wings[1].rotation.z = damp(rig.wings[1].rotation.z, -wave, 10);
+    } else if (profile.archetype === 'ash_wraith') {
+      const flutter = Math.sin(animTime * 4.2) * 0.18 + 0.14;
+      rig.wings[0].rotation.z = damp(rig.wings[0].rotation.z, -flutter, 10);
+      rig.wings[1].rotation.z = damp(rig.wings[1].rotation.z, flutter, 10);
+    } else {
+      const flapping = !onGround || action === 'flap' || action === 'run';
+      const angle = flapping ? 0.55 + Math.sin(animTime * 22) * 0.65 : 0.06;
+      rig.wings[0].rotation.z = damp(rig.wings[0].rotation.z, -angle, 18);
+      rig.wings[1].rotation.z = damp(rig.wings[1].rotation.z, angle, 18);
+    }
+  }
+  if (profile.archetype === 'ash_wraith') {
+    rig.body.position.y = rig.baseBodyY + Math.sin(animTime * 3.1) * 0.14;
+    rig.head.position.y = rig.baseHeadY + Math.sin(animTime * 3.1 + 0.4) * 0.14;
+  }
+  if (profile.archetype === 'flarex' && rig.orbitGroup) {
+    rig.orbitGroup.rotation.y += dt * (action === 'run' ? 2.6 : 1.35);
+    const bob = Math.sin(animTime * 3.6) * 0.18;
+    rig.body.position.y = rig.baseBodyY + bob;
+    rig.head.position.y = rig.baseHeadY + bob;
+    rig.orbitGroup.position.y = rig.baseBodyY + 0.1 + bob;
+  }
+  if (profile.archetype === 'ghast') {
+    const bob = Math.sin(animTime * 1.9) * 0.25;
+    rig.body.position.y = rig.baseBodyY + bob;
+    for (let i = 0; i < rig.legs.length; i++) {
+      rig.legs[i].rotation.x = Math.sin(animTime * 2.4 + i * 0.7) * 0.24;
+      rig.legs[i].rotation.z = Math.cos(animTime * 1.8 + i * 0.9) * 0.14;
+    }
+  }
+  if (profile.archetype === 'dracula') {
+    const soar = Math.sin(animTime * 2.8) * 0.22;
+    rig.body.position.y = rig.baseBodyY + soar;
+    rig.head.position.y = rig.baseHeadY + soar;
   }
 
   // Tail wagging / swaying
   if (rig.tail) {
     const wagSpeed = action === 'run' ? 11 : 4.2;
-    const wagAmp = action === 'sleep' ? 0.02 : 0.18;
+    const wagAmp = action === 'sleep' ? 0.02 : profile.archetype === 'dracula' ? 0.28 : 0.18;
     rig.tail.rotation.y = Math.sin(animTime * wagSpeed) * wagAmp;
   }
 
   // Legs walking / hopping / swimming / sitting
-  const strideAmp =
-    action === 'sit' || action === 'sleep'
-      ? 0
-      : action === 'hop'
-        ? 0.65
-        : Math.min(1, speedRatio) * (action === 'run' ? 0.78 : 0.56);
-  const legFreq = action === 'run' ? 11.5 : action === 'swim' ? 9.0 : 7.5;
+  if (profile.archetype !== 'ghast') {
+    const strideAmp =
+      action === 'sit' || action === 'sleep'
+        ? 0
+        : action === 'hop'
+          ? 0.65
+          : profile.archetype === 'dracula'
+            ? 0.18
+            : Math.min(1, speedRatio) * (action === 'run' ? 0.78 : 0.56);
+    const legFreq = action === 'run' ? 11.5 : action === 'swim' ? 9.0 : 7.5;
 
-  if (action === 'hop' && profile.archetype === 'rabbit') {
-    const tuck = onGround ? 0 : vy > 0 ? -0.65 : 0.55;
-    for (let i = 0; i < rig.legs.length; i++) {
-      rig.legs[i].rotation.x = damp(rig.legs[i].rotation.x, i < 2 ? -tuck * 0.7 : tuck, 16);
-    }
-  } else {
-    for (let i = 0; i < rig.legs.length; i++) {
-      const sign = i % 2 === 0 ? 1 : -1;
-      const target =
-        action === 'sit'
-          ? i < 2
-            ? -0.25
-            : -1.1
-          : action === 'sleep'
-            ? -1.25
-            : Math.sin(animTime * legFreq) * strideAmp * sign;
-      rig.legs[i].rotation.x = damp(rig.legs[i].rotation.x, target, 14);
+    if (action === 'hop' && profile.archetype === 'rabbit') {
+      const tuck = onGround ? 0 : vy > 0 ? -0.65 : 0.55;
+      for (let i = 0; i < rig.legs.length; i++) {
+        rig.legs[i].rotation.x = damp(rig.legs[i].rotation.x, i < 2 ? -tuck * 0.7 : tuck, 16);
+      }
+    } else {
+      for (let i = 0; i < rig.legs.length; i++) {
+        const sign = i % 2 === 0 ? 1 : -1;
+        const target =
+          action === 'sit'
+            ? i < 2
+              ? -0.25
+              : -1.1
+            : action === 'sleep'
+              ? -1.25
+              : Math.sin(animTime * legFreq) * strideAmp * sign;
+        rig.legs[i].rotation.x = damp(rig.legs[i].rotation.x, target, 14);
+      }
     }
   }
 
-  // Biped arms (Zombie outstretched sway, Skeleton bow-draw aim)
+  // Biped arms (Zombie outstretched sway, Skeleton bow-draw aim, Inferno warriors)
   if (rig.arms.length === 2) {
+    const strideAmp = action === 'sit' || action === 'sleep' ? 0 : Math.min(1, speedRatio) * (action === 'run' ? 0.78 : 0.56);
+    const legFreq = action === 'run' ? 11.5 : 7.5;
     if (profile.archetype === 'biped_skeleton' && action === 'bow_draw') {
       rig.arms[0].rotation.x = damp(rig.arms[0].rotation.x, -Math.PI * 0.48, 14);
       rig.arms[1].rotation.x = damp(rig.arms[1].rotation.x, -Math.PI * 0.5, 14);
       rig.arms[0].rotation.y = damp(rig.arms[0].rotation.y, 0.25, 14);
-    } else if (profile.archetype === 'biped_zombie' || profile.archetype === 'biped_villager') {
+    } else if (
+      profile.archetype === 'biped_zombie' ||
+      profile.archetype === 'biped_villager' ||
+      profile.archetype === 'gravemaw'
+    ) {
       const sway = Math.sin(animTime * 4.5) * 0.12;
       rig.arms[0].rotation.x = -Math.PI * 0.44 + sway;
       rig.arms[1].rotation.x = -Math.PI * 0.44 - sway;
+    } else if (profile.archetype === 'varkun' || profile.archetype === 'kumbaron' || profile.archetype === 'kratos') {
+      const swing = Math.sin(animTime * legFreq) * strideAmp * 0.7;
+      rig.arms[0].rotation.x = damp(rig.arms[0].rotation.x, -swing, 12);
+      rig.arms[1].rotation.x = damp(rig.arms[1].rotation.x, action === 'run' ? -0.55 + swing * 0.8 : swing, 12);
     } else {
       const swing = Math.sin(animTime * legFreq) * strideAmp * 0.7;
       rig.arms[0].rotation.x = damp(rig.arms[0].rotation.x, -swing, 12);

@@ -13,6 +13,7 @@ interface GameHudProps {
   onSelectHotbar: (idx: number) => void;
   onOpenInventory: () => void;
   onOpenPause: () => void;
+  onSkipCinematic?: () => void;
 }
 
 function HeartIcon({ fill }: { fill: 'full' | 'half' | 'empty' }) {
@@ -148,7 +149,36 @@ export const GameHud: React.FC<GameHudProps> = ({
   onSelectHotbar,
   onOpenInventory,
   onOpenPause,
+  onSkipCinematic,
 }) => {
+  const stopTouch = (e: React.TouchEvent) => {
+    e.stopPropagation();
+  };
+
+  // During the 3D interdimensional travel cinematic, keep the full viewport unobstructed.
+  // Skip appears only on subsequent completed trips once destination chunks are ready.
+  if (hud.cinematicActive) {
+    return (
+      <div className="fixed inset-0 pointer-events-none z-40 select-none">
+        {hud.cinematicCanSkip && onSkipCinematic && (
+          <button
+            type="button"
+            onTouchStart={stopTouch}
+            onClick={onSkipCinematic}
+            className="absolute pointer-events-auto rounded-md border border-white/25 bg-[#0b1118]/65 hover:bg-[#172230]/85 px-4 py-2 text-xs font-semibold tracking-wider uppercase text-slate-100 backdrop-blur-sm transition-colors cursor-pointer"
+            style={{
+              bottom: 'max(18px, env(safe-area-inset-bottom))',
+              right: 'max(18px, env(safe-area-inset-right))',
+            }}
+            aria-label="Skip dimensional travel cinematic"
+          >
+            Skip
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const selectedSlot = hud.inventory[hud.selectedHotbar];
   const selectedDef = getItemDef(selectedSlot?.item ?? null);
   const isNight = hud.timeLabel === 'Night';
@@ -156,10 +186,6 @@ export const GameHud: React.FC<GameHudProps> = ({
   const xpRatio = Math.max(0, Math.min(1, hud.xpToNext > 0 ? hud.xp / hud.xpToNext : 0));
   const showSurvivalVitals = getModeCapabilities(hud.gameMode).showSurvivalVitalsHud;
   const showOxygen = showSurvivalVitals && (hud.isUnderwater || hud.oxygen < hud.maxOxygen);
-
-  const stopTouch = (e: React.TouchEvent) => {
-    e.stopPropagation();
-  };
 
   return (
     <div className="fixed inset-0 pointer-events-none z-30 select-none">
@@ -191,6 +217,20 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       )}
 
+      {/* Portal lock-in shimmer (driven purely by standing inside a physical Obsidian portal) */}
+      {(hud.portalProgress ?? 0) > 0.01 && (
+        <div
+          className="fixed inset-0 pointer-events-none transition-opacity duration-100"
+          style={{
+            opacity: Math.min(0.85, (hud.portalProgress ?? 0) * 0.9),
+            background:
+              hud.dimension === 'inferno'
+                ? 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(14,165,233,0.34) 60%, rgba(250,204,21,0.52) 100%)'
+                : 'radial-gradient(circle at center, rgba(168,85,247,0.12) 0%, rgba(126,34,206,0.40) 60%, rgba(234,88,12,0.58) 100%)',
+          }}
+        />
+      )}
+
       {/* Top-Left: Compact translucent coordinates & biome */}
       <div
         className="absolute flex flex-col gap-0.5 bg-[#0b1118]/62 border border-white/14 rounded px-2.5 py-1 text-[11px] text-slate-100"
@@ -207,7 +247,27 @@ export const GameHud: React.FC<GameHudProps> = ({
           ) : (
             <Sun className="w-3.5 h-3.5 text-amber-300 shrink-0" />
           )}
-          <span className="text-emerald-300 font-semibold">{hud.biome}</span>
+          {hud.dimension === 'inferno' && (
+            <span className="rounded bg-orange-600/35 border border-orange-400/50 px-1 py-0 text-[9px] font-bold tracking-wide text-orange-200">
+              INF
+            </span>
+          )}
+          {hud.dimension === 'void' && (
+            <span className="rounded bg-violet-700/40 border border-violet-400/50 px-1 py-0 text-[9px] font-bold tracking-wide text-violet-200">
+              VOID
+            </span>
+          )}
+          <span
+            className={
+              hud.dimension === 'inferno'
+                ? 'text-orange-300 font-semibold'
+                : hud.dimension === 'void'
+                  ? 'text-violet-300 font-semibold'
+                  : 'text-emerald-300 font-semibold'
+            }
+          >
+            {hud.biome}
+          </span>
           <span className="text-slate-400">·</span>
           <span
             className={
@@ -220,9 +280,21 @@ export const GameHud: React.FC<GameHudProps> = ({
           </span>
           <span className="text-slate-400 hidden sm:inline">·</span>
           <span className="text-slate-200 hidden sm:inline">
-            Day {hud.dayCount} · {hud.isRaining ? 'Rain' : hud.timeLabel}
+            {hud.dimension === 'inferno'
+              ? 'Inferno'
+              : hud.dimension === 'void'
+                ? 'Cosmic Abyss'
+                : `Day ${hud.dayCount} · ${hud.isRaining ? 'Rain' : hud.timeLabel}`}
           </span>
         </div>
+        {hud.dimension === 'void' && hud.gravityMode && hud.gravityMode !== 'normal' && (
+          <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wide text-violet-200 bg-violet-950/75 border border-violet-500/40 rounded px-2 py-0.5 whitespace-nowrap">
+            <span>{hud.gravityLabel}</span>
+            {hud.unstableCountdown !== undefined && (
+              <span className="font-mono-num text-violet-300">{hud.unstableCountdown}s</span>
+            )}
+          </div>
+        )}
         {(settings.showCoords || hasCompass) && (
           <div className="flex items-center gap-2 font-mono-num text-[10px] text-slate-300 whitespace-nowrap leading-tight">
             {settings.showCoords && (

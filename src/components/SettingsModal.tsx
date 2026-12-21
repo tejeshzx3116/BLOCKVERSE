@@ -265,6 +265,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ))}
               </div>
 
+              {/* Dimensional Travel Cinematic Settings */}
+              <div className="p-3.5 rounded-md bg-[#161f2c] border border-white/10 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-100">Dimensional Travel Effects</div>
+                    <div className="text-[10px] text-slate-400">
+                      Tune 3D interdimensional particle &amp; structure density
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {(['full', 'balanced', 'reduced'] as const).map((lvl) => {
+                      const active = (settings.cinematicEffects ?? 'full') === lvl;
+                      return (
+                        <button
+                          key={lvl}
+                          type="button"
+                          onClick={() => update('cinematicEffects', lvl)}
+                          className={`px-2.5 py-1 rounded text-[11px] font-bold capitalize transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-[#1f2b3d] text-slate-300 hover:bg-[#29384f]'
+                          }`}
+                        >
+                          {lvl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-slate-300">Cinematic Audio Volume</label>
+                    <span className="font-mono-num text-xs text-purple-300">
+                      {Math.round((settings.cinematicVolume ?? 0.85) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.cinematicVolume ?? 0.85}
+                    onChange={(e) => update('cinematicVolume', parseFloat(e.target.value))}
+                    className="w-full bv-slider"
+                  />
+                </div>
+              </div>
+
               {/* Texture Pack & Add-on Manager Shortcuts */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-white/10">
                 <button

@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public multiplayer player profile with unique username and non-PII settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameLower": { "type": "string" },
+        "avatarMode": { "type": "string", "enum": ["classic", "custom"] },
+        "activeSkinId": { "type": "string" },
+        "status": { "type": "string", "enum": ["online", "offline", "in_world"] },
+        "currentWorldName": { "type": "string" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "allowFriendRequests": { "type": "boolean" },
+        "allowPrivateMessages": { "type": "boolean" },
+        "allowWorldInvites": { "type": "boolean" },
+        "showOnlineStatus": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "usernameLower",
+        "avatarMode",
+        "activeSkinId",
+        "status",
+        "currentWorldName",
+        "lastSeen",
+        "allowFriendRequests",
+        "allowPrivateMessages",
+        "allowWorldInvites",
+        "showOnlineStatus",
+        "createdAt"
+      ]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private PII and account metadata visible only to the account owner and admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Case-insensitive uniqueness reservation document keyed by lowercase username.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "claimedAt"]
+    },
+    "WardrobeLoadout": {
+      "title": "WardrobeLoadout",
+      "description": "Player's purely cosmetic wardrobe loadout and saved outfit presets.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "avatarMode": { "type": "string", "enum": ["classic", "custom"] },
+        "activeSkinId": { "type": "string" },
+        "skinTone": { "type": "string" },
+        "equipped": { "type": "object" },
+        "outfits": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "avatarMode", "activeSkinId", "skinTone", "equipped", "outfits", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Pending, accepted, or rejected friend request between two players.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "toUid": { "type": "string" },
+        "toUsername": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "fromUsername", "toUid", "toUsername", "status", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Bidirectional friendship record keyed by sorted uid pair.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "uidA": { "type": "string" },
+        "usernameA": { "type": "string" },
+        "uidB": { "type": "string" },
+        "usernameB": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "uidA", "usernameA", "uidB", "usernameB", "createdAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Private block entry preventing interactions from a target user.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "blockedUid": { "type": "string" },
+        "blockedUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "blockedUid", "blockedUsername", "createdAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Player safety report filed against another player, chat message, or world.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "reporterUsername": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetUsername": { "type": "string" },
+        "worldId": { "type": "string" },
+        "category": { "type": "string", "enum": ["harassment", "spam", "griefing", "impersonation", "inappropriate_chat", "other"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "reporterUsername", "targetUid", "targetUsername", "worldId", "category", "details", "status", "createdAt"]
+    },
+    "PrivateWorld": {
+      "title": "PrivateWorld",
+      "description": "Persistent private multiplayer world metadata, invite code, and ACL lists.",
+      "type": "object",
+      "properties": {
+        "worldId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerUsername": { "type": "string" },
+        "seed": { "type": "number" },
+        "gameMode": { "type": "string", "enum": ["survival", "creative"] },
+        "pvpEnabled": { "type": "boolean" },
+        "difficulty": { "type": "string", "enum": ["peaceful", "normal", "hard"] },
+        "maxPlayers": { "type": "number" },
+        "inviteCode": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "moderatorUids": { "type": "array" },
+        "bannedUids": { "type": "array" },
+        "worldTime": { "type": "number" },
+        "dayCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "worldId",
+        "name",
+        "description",
+        "ownerUid",
+        "ownerUsername",
+        "seed",
+        "gameMode",
+        "pvpEnabled",
+        "difficulty",
+        "maxPlayers",
+        "inviteCode",
+        "memberUids",
+        "moderatorUids",
+        "bannedUids",
+        "worldTime",
+        "dayCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorldInviteCode": {
+      "title": "WorldInviteCode",
+      "description": "Lookup document mapping a 6-character invite code to a private world ID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "worldId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "worldName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "worldId", "ownerUid", "worldName", "active", "updatedAt"]
+    },
+    "WorldChunkDelta": {
+      "title": "WorldChunkDelta",
+      "description": "Compressed sparse delta of player-modified blocks in a 16x16 chunk.",
+      "type": "object",
+      "properties": {
+        "cx": { "type": "number" },
+        "cz": { "type": "number" },
+        "edits": { "type": "object" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["cx", "cz", "edits", "updatedBy", "updatedAt"]
+    },
+    "WorldPlayerSave": {
+      "title": "WorldPlayerSave",
+      "description": "Per-player survival state persisted within a private multiplayer world.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "hp": { "type": "number" },
+        "hunger": { "type": "number" },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "inventory": { "type": "array" },
+        "armor": { "type": "array" },
+        "offhand": { "type": "array" },
+        "selectedSlot": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "x",
+        "y",
+        "z",
+        "yaw",
+        "hp",
+        "hunger",
+        "xp",
+        "level",
+        "inventory",
+        "armor",
+        "offhand",
+        "selectedSlot",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Moderated text chat message stored inside a world or direct message thread.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "text": { "type": "string" },
+        "channel": { "type": "string", "enum": ["world", "server", "direct"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderUsername", "text", "channel", "createdAt"]
+    },
+    "WorldInvite": {
+      "title": "WorldInvite",
+      "description": "Real-time invitation sent to a friend to join a private multiplayer world.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "toUid": { "type": "string" },
+        "worldId": { "type": "string" },
+        "worldName": { "type": "string" },
+        "inviteCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "fromUsername", "toUid", "worldId", "worldName", "inviteCode", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": "#/entities/UserProfile", "description": "Public player profiles keyed by Firebase Auth UID." },
+    "/users/{uid}/private/info": { "schema": "#/entities/UserPrivateInfo", "description": "Owner-only PII record (email, Google display name)." },
+    "/usernames/{usernameLower}": { "schema": "#/entities/UsernameReservation", "description": "Atomic unique username reservations." },
+    "/wardrobe/{uid}": { "schema": "#/entities/WardrobeLoadout", "description": "Equipped wardrobe cosmetics and saved outfit presets." },
+    "/friendRequests/{requestId}": { "schema": "#/entities/FriendRequest", "description": "Friend request workflow records." },
+    "/friendships/{pairId}": { "schema": "#/entities/Friendship", "description": "Confirmed friendships keyed by sorted uidA_uidB." },
+    "/blocks/{ownerUid}/blocked/{blockedUid}": { "schema": "#/entities/BlockedUser", "description": "Owner-private block list." },
+    "/reports/{reportId}": { "schema": "#/entities/ModerationReport", "description": "Safety reports readable only by admins and the filing reporter." },
+    "/privateWorlds/{worldId}": { "schema": "#/entities/PrivateWorld", "description": "Private multiplayer world records with owner/moderator/member/banned ACLs." },
+    "/worldInviteCodes/{code}": { "schema": "#/entities/WorldInviteCode", "description": "6-character invite code lookup records." },
+    "/privateWorlds/{worldId}/chunks/{chunkKey}": { "schema": "#/entities/WorldChunkDelta", "description": "Sparse modified block deltas per 16x16 chunk." },
+    "/privateWorlds/{worldId}/players/{uid}": { "schema": "#/entities/WorldPlayerSave", "description": "Per-player survival progress in a private world." },
+    "/privateWorlds/{worldId}/messages/{messageId}": { "schema": "#/entities/ChatMessage", "description": "Persisted world chat history." },
+    "/directMessages/{pairId}/messages/{messageId}": { "schema": "#/entities/ChatMessage", "description": "Private direct messages between two friends." },
+    "/worldInvites/{inviteId}": { "schema": "#/entities/WorldInvite", "description": "Invitations to join private worlds." },
+    "/admins/{uid}": { "schema": "object", "description": "Server-managed administrator role records (read-only to owner)." }
+  }
+}

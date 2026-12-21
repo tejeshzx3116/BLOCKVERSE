@@ -1,0 +1,585 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Default Deny Catch-All
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isVerifiedOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts == request.time;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidUsername(val) {
+      return val is string && val.size() >= 3 && val.size() <= 18 &&
+        val.matches('^[a-zA-Z0-9_]+$');
+    }
+
+    function isValidUsernameLower(val) {
+      return val is string && val.size() >= 3 && val.size() <= 18 &&
+        val.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidInviteCode(val) {
+      return val is string && val.size() == 6 &&
+        val.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isPairParticipant(pairId) {
+      let parts = pairId.split('_');
+      return isSignedIn() && parts.size() == 2 &&
+        (parts[0] == request.auth.uid || parts[1] == request.auth.uid);
+    }
+
+    function worldData(worldId) {
+      return get(/databases/$(database)/documents/privateWorlds/$(worldId)).data;
+    }
+
+    function worldExists(worldId) {
+      return exists(/databases/$(database)/documents/privateWorlds/$(worldId));
+    }
+
+    function isWorldMember(worldId) {
+      return isSignedIn() && worldExists(worldId) &&
+        request.auth.uid in worldData(worldId).memberUids &&
+        !(request.auth.uid in worldData(worldId).bannedUids);
+    }
+
+    function isWorldOwner(worldId) {
+      return isSignedIn() && worldExists(worldId) &&
+        worldData(worldId).ownerUid == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Validators
+    // ===============================================================
+    function isValidUserProfile(d, uid) {
+      return d.keys().hasAll([
+          'uid', 'username', 'usernameLower', 'avatarMode', 'activeSkinId',
+          'status', 'currentWorldName', 'lastSeen',
+          'allowFriendRequests', 'allowPrivateMessages', 'allowWorldInvites',
+          'showOnlineStatus', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'uid', 'username', 'usernameLower', 'avatarMode', 'activeSkinId',
+          'status', 'currentWorldName', 'lastSeen',
+          'allowFriendRequests', 'allowPrivateMessages', 'allowWorldInvites',
+          'showOnlineStatus', 'createdAt'
+        ]) &&
+        d.uid == uid &&
+        isValidUsername(d.username) &&
+        isValidUsernameLower(d.usernameLower) &&
+        d.username.lower() == d.usernameLower &&
+        d.avatarMode in ['classic', 'custom'] &&
+        isValidString(d.activeSkinId, 1, 64) &&
+        d.status in ['online', 'offline', 'in_world'] &&
+        isValidString(d.currentWorldName, 0, 64) &&
+        d.lastSeen is timestamp &&
+        d.allowFriendRequests is bool &&
+        d.allowPrivateMessages is bool &&
+        d.allowWorldInvites is bool &&
+        d.showOnlineStatus is bool &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidPrivateInfo(d, uid) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'email', 'displayName', 'updatedAt']) &&
+        d.uid == uid &&
+        isValidString(d.email, 3, 254) &&
+        isValidString(d.displayName, 0, 120) &&
+        isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidUsernameReservation(d, usernameLower) {
+      return d.keys().hasAll(['uid', 'username', 'claimedAt']) &&
+        d.keys().hasOnly(['uid', 'username', 'claimedAt']) &&
+        d.uid == request.auth.uid &&
+        isValidUsername(d.username) &&
+        isValidUsernameLower(usernameLower) &&
+        d.username.lower() == usernameLower &&
+        isValidTimestamp(d.claimedAt);
+    }
+
+    function isValidWardrobe(d, uid) {
+      return d.keys().hasAll([
+          'uid', 'avatarMode', 'activeSkinId', 'skinTone',
+          'equipped', 'outfits', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'uid', 'avatarMode', 'activeSkinId', 'skinTone',
+          'equipped', 'outfits', 'updatedAt'
+        ]) &&
+        d.uid == uid &&
+        d.avatarMode in ['classic', 'custom'] &&
+        isValidString(d.activeSkinId, 1, 64) &&
+        isValidString(d.skinTone, 4, 16) &&
+        d.equipped is map && d.equipped.size() <= 20 &&
+        d.outfits is list && d.outfits.size() <= 12 &&
+        isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidFriendRequest(d) {
+      return d.keys().hasAll([
+          'fromUid', 'fromUsername', 'toUid', 'toUsername',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'fromUid', 'fromUsername', 'toUid', 'toUsername',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.fromUid) && isValidId(d.toUid) &&
+        d.fromUid != d.toUid &&
+        isValidUsername(d.fromUsername) &&
+        isValidUsername(d.toUsername) &&
+        d.status in ['pending', 'accepted', 'rejected'] &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(d, pairId) {
+      return d.keys().hasAll([
+          'memberUids', 'uidA', 'usernameA', 'uidB', 'usernameB', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'memberUids', 'uidA', 'usernameA', 'uidB', 'usernameB', 'createdAt'
+        ]) &&
+        isPairParticipant(pairId) &&
+        d.memberUids is list && d.memberUids.size() == 2 &&
+        d.uidA in d.memberUids && d.uidB in d.memberUids &&
+        d.uidA != d.uidB &&
+        isValidUsername(d.usernameA) &&
+        isValidUsername(d.usernameB) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidBlockedUser(d, ownerUid, blockedUid) {
+      return d.keys().hasAll([
+          'ownerUid', 'blockedUid', 'blockedUsername', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'ownerUid', 'blockedUid', 'blockedUsername', 'createdAt'
+        ]) &&
+        d.ownerUid == ownerUid &&
+        d.blockedUid == blockedUid &&
+        ownerUid != blockedUid &&
+        isValidUsername(d.blockedUsername) &&
+        isValidTimestamp(d.createdAt);
+    }
+
+    function isValidReport(d) {
+      return d.keys().hasAll([
+          'reporterUid', 'reporterUsername', 'targetUid', 'targetUsername',
+          'worldId', 'category', 'details', 'status', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'reporterUid', 'reporterUsername', 'targetUid', 'targetUsername',
+          'worldId', 'category', 'details', 'status', 'createdAt'
+        ]) &&
+        isValidId(d.reporterUid) &&
+        isValidUsername(d.reporterUsername) &&
+        isValidString(d.targetUid, 1, 128) &&
+        isValidString(d.targetUsername, 1, 32) &&
+        isValidString(d.worldId, 0, 128) &&
+        d.category in [
+          'harassment', 'spam', 'griefing', 'impersonation',
+          'inappropriate_chat', 'other'
+        ] &&
+        isValidString(d.details, 3, 500) &&
+        d.status in ['open', 'reviewed', 'resolved'] &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidPrivateWorld(d, worldId) {
+      return d.keys().hasAll([
+          'worldId', 'name', 'description', 'ownerUid', 'ownerUsername',
+          'seed', 'gameMode', 'pvpEnabled', 'difficulty', 'maxPlayers',
+          'inviteCode', 'memberUids', 'moderatorUids', 'bannedUids',
+          'worldTime', 'dayCount', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'worldId', 'name', 'description', 'ownerUid', 'ownerUsername',
+          'seed', 'gameMode', 'pvpEnabled', 'difficulty', 'maxPlayers',
+          'inviteCode', 'memberUids', 'moderatorUids', 'bannedUids',
+          'worldTime', 'dayCount', 'createdAt', 'updatedAt'
+        ]) &&
+        d.worldId == worldId &&
+        isValidString(d.name, 2, 48) &&
+        isValidString(d.description, 0, 200) &&
+        isValidId(d.ownerUid) &&
+        isValidUsername(d.ownerUsername) &&
+        d.seed is number &&
+        d.gameMode in ['survival', 'creative'] &&
+        d.pvpEnabled is bool &&
+        d.difficulty in ['peaceful', 'normal', 'hard'] &&
+        d.maxPlayers is number && d.maxPlayers >= 2 && d.maxPlayers <= 16 &&
+        isValidInviteCode(d.inviteCode) &&
+        d.memberUids is list && d.memberUids.size() >= 1 && d.memberUids.size() <= 16 &&
+        d.moderatorUids is list && d.moderatorUids.size() <= 16 &&
+        d.bannedUids is list && d.bannedUids.size() <= 64 &&
+        d.ownerUid in d.memberUids &&
+        d.worldTime is number && d.worldTime >= 0 &&
+        d.dayCount is number && d.dayCount >= 1 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidInviteCodeDoc(d, code) {
+      return d.keys().hasAll([
+          'code', 'worldId', 'ownerUid', 'worldName', 'active', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'code', 'worldId', 'ownerUid', 'worldName', 'active', 'updatedAt'
+        ]) &&
+        d.code == code &&
+        isValidInviteCode(code) &&
+        isValidId(d.worldId) &&
+        isValidId(d.ownerUid) &&
+        isValidString(d.worldName, 2, 48) &&
+        d.active is bool &&
+        isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidChunkDelta(d) {
+      return d.keys().hasAll(['cx', 'cz', 'edits', 'updatedBy', 'updatedAt']) &&
+        d.keys().hasOnly(['cx', 'cz', 'edits', 'updatedBy', 'updatedAt']) &&
+        d.cx is number && d.cx >= -4096 && d.cx <= 4096 &&
+        d.cz is number && d.cz >= -4096 && d.cz <= 4096 &&
+        d.edits is map && d.edits.size() <= 4096 &&
+        d.updatedBy == request.auth.uid &&
+        isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidWorldPlayerSave(d, uid) {
+      return d.keys().hasAll([
+          'uid', 'username', 'x', 'y', 'z', 'yaw', 'hp', 'hunger',
+          'xp', 'level', 'inventory', 'armor', 'offhand',
+          'selectedSlot', 'updatedAt'
+        ]) &&
+        d.keys().hasOnly([
+          'uid', 'username', 'x', 'y', 'z', 'yaw', 'hp', 'hunger',
+          'xp', 'level', 'inventory', 'armor', 'offhand',
+          'selectedSlot', 'updatedAt'
+        ]) &&
+        d.uid == uid &&
+        isValidUsername(d.username) &&
+        d.x is number && d.y is number && d.z is number && d.yaw is number &&
+        d.hp is number && d.hp >= 0 && d.hp <= 40 &&
+        d.hunger is number && d.hunger >= 0 && d.hunger <= 20 &&
+        d.xp is number && d.xp >= 0 &&
+        d.level is number && d.level >= 0 && d.level <= 500 &&
+        d.inventory is list && d.inventory.size() <= 48 &&
+        d.armor is list && d.armor.size() <= 4 &&
+        d.offhand is list && d.offhand.size() <= 1 &&
+        d.selectedSlot is number && d.selectedSlot >= 0 && d.selectedSlot <= 8 &&
+        isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidChatMessage(d, allowedChannel) {
+      return d.keys().hasAll([
+          'senderUid', 'senderUsername', 'text', 'channel', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'senderUid', 'senderUsername', 'text', 'channel', 'createdAt'
+        ]) &&
+        d.senderUid == request.auth.uid &&
+        isValidUsername(d.senderUsername) &&
+        isValidString(d.text, 1, 400) &&
+        d.channel == allowedChannel &&
+        isValidTimestamp(d.createdAt);
+    }
+
+    function isValidWorldInvite(d) {
+      return d.keys().hasAll([
+          'fromUid', 'fromUsername', 'toUid', 'worldId',
+          'worldName', 'inviteCode', 'status', 'createdAt'
+        ]) &&
+        d.keys().hasOnly([
+          'fromUid', 'fromUsername', 'toUid', 'worldId',
+          'worldName', 'inviteCode', 'status', 'createdAt'
+        ]) &&
+        isValidId(d.fromUid) && isValidId(d.toUid) &&
+        d.fromUid != d.toUid &&
+        isValidUsername(d.fromUsername) &&
+        isValidId(d.worldId) &&
+        isValidString(d.worldName, 2, 48) &&
+        isValidInviteCode(d.inviteCode) &&
+        d.status in ['pending', 'accepted', 'dismissed'] &&
+        d.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collections
+    // ===============================================================
+
+    match /admins/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn();
+      allow create: if isVerifiedOwner(uid) && isValidId(uid) &&
+        isValidUserProfile(request.resource.data, uid) &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.lastSeen);
+      allow update: if isVerifiedOwner(uid) && isValidId(uid) &&
+        isValidUserProfile(request.resource.data, uid) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidTimestamp(request.resource.data.lastSeen) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'username', 'usernameLower', 'avatarMode', 'activeSkinId',
+          'status', 'currentWorldName', 'lastSeen',
+          'allowFriendRequests', 'allowPrivateMessages', 'allowWorldInvites',
+          'showOnlineStatus'
+        ]);
+      allow delete: if isAdmin();
+
+      match /private/info {
+        allow get: if isOwner(uid) || isAdmin();
+        allow list: if false;
+        allow create, update: if isVerifiedOwner(uid) && isValidId(uid) &&
+          isValidPrivateInfo(request.resource.data, uid);
+        allow delete: if isOwner(uid) || isAdmin();
+      }
+    }
+
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn() && isValidUsernameLower(usernameLower);
+      allow list: if false;
+      allow create: if isVerified() && isValidUsernameLower(usernameLower) &&
+        isValidUsernameReservation(request.resource.data, usernameLower);
+      allow update: if false;
+      allow delete: if isVerified() && resource.data.uid == request.auth.uid;
+    }
+
+    match /wardrobe/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if false;
+      allow create, update: if isVerifiedOwner(uid) && isValidId(uid) &&
+        isValidWardrobe(request.resource.data, uid);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    match /friendRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) &&
+        (resource.data.fromUid == request.auth.uid ||
+         resource.data.toUid == request.auth.uid ||
+         isAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.fromUid == request.auth.uid ||
+         resource.data.toUid == request.auth.uid);
+      allow create: if isVerified() && isValidId(requestId) &&
+        isValidFriendRequest(request.resource.data) &&
+        request.resource.data.fromUid == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow update: if isVerified() && isValidId(requestId) &&
+        resource.data.toUid == request.auth.uid &&
+        resource.data.status == 'pending' &&
+        request.resource.data.status in ['accepted', 'rejected'] &&
+        isValidTimestamp(request.resource.data.updatedAt) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(requestId) &&
+        (resource.data.fromUid == request.auth.uid ||
+         resource.data.toUid == request.auth.uid);
+    }
+
+    match /friendships/{pairId} {
+      allow get: if isSignedIn() && isPairParticipant(pairId);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isVerified() && isPairParticipant(pairId) &&
+        isValidFriendship(request.resource.data, pairId) &&
+        request.auth.uid in request.resource.data.memberUids &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if false;
+      allow delete: if isVerified() && isPairParticipant(pairId);
+    }
+
+    match /blocks/{ownerUid}/blocked/{blockedUid} {
+      allow get: if isOwner(ownerUid) && isValidId(blockedUid);
+      allow list: if isOwner(ownerUid);
+      allow create: if isVerifiedOwner(ownerUid) && isValidId(blockedUid) &&
+        isValidBlockedUser(request.resource.data, ownerUid, blockedUid);
+      allow update: if false;
+      allow delete: if isVerifiedOwner(ownerUid) && isValidId(blockedUid);
+    }
+
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) &&
+        (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin() ||
+        (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+      allow create: if isVerified() && isValidId(reportId) &&
+        isValidReport(request.resource.data) &&
+        request.resource.data.reporterUid == request.auth.uid &&
+        request.resource.data.status == 'open' &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if isAdmin() && isValidId(reportId) &&
+        isValidReport(request.resource.data) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    match /privateWorlds/{worldId} {
+      allow get: if isSignedIn() && isValidId(worldId) &&
+        ((request.auth.uid in resource.data.memberUids &&
+          !(request.auth.uid in resource.data.bannedUids)) ||
+         resource.data.ownerUid == request.auth.uid ||
+         isAdmin());
+      allow list: if isSignedIn() &&
+        request.auth.uid in resource.data.memberUids;
+      allow create: if isVerified() && isValidId(worldId) &&
+        isValidPrivateWorld(request.resource.data, worldId) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberUids &&
+        isValidTimestamp(request.resource.data.createdAt) &&
+        isValidTimestamp(request.resource.data.updatedAt);
+      allow update: if isVerified() && isValidId(worldId) &&
+        isValidPrivateWorld(request.resource.data, worldId) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        request.resource.data.worldId == resource.data.worldId &&
+        request.resource.data.seed == resource.data.seed &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidTimestamp(request.resource.data.updatedAt) &&
+        (
+          (resource.data.ownerUid == request.auth.uid &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'name', 'description', 'gameMode', 'pvpEnabled', 'difficulty',
+             'maxPlayers', 'inviteCode', 'memberUids', 'moderatorUids',
+             'bannedUids', 'worldTime', 'dayCount', 'updatedAt'
+           ])) ||
+          (request.auth.uid in resource.data.moderatorUids &&
+           !(request.auth.uid in resource.data.bannedUids) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'memberUids', 'bannedUids', 'worldTime', 'dayCount', 'updatedAt'
+           ])) ||
+          (!(request.auth.uid in resource.data.bannedUids) &&
+           !(request.auth.uid in resource.data.memberUids) &&
+           resource.data.memberUids.size() < resource.data.maxPlayers &&
+           request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
+           request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1 &&
+           request.auth.uid in request.resource.data.memberUids &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'memberUids', 'updatedAt'
+           ])) ||
+          (request.auth.uid in resource.data.memberUids &&
+           !(request.auth.uid in resource.data.bannedUids) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'worldTime', 'dayCount', 'updatedAt'
+           ]))
+        );
+      allow delete: if isVerified() && isValidId(worldId) &&
+        (resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      match /chunks/{chunkKey} {
+        allow get: if isWorldMember(worldId) || isAdmin();
+        allow list: if isWorldMember(worldId) || isAdmin();
+        allow create, update: if isVerified() && isWorldMember(worldId) &&
+          isValidChunkDelta(request.resource.data);
+        allow delete: if isVerified() && (isWorldOwner(worldId) || isAdmin());
+      }
+
+      match /players/{uid} {
+        allow get: if isWorldMember(worldId) || isAdmin();
+        allow list: if isWorldMember(worldId) || isAdmin();
+        allow create, update: if isVerifiedOwner(uid) && isWorldMember(worldId) &&
+          isValidWorldPlayerSave(request.resource.data, uid);
+        allow delete: if isVerified() &&
+          (isWorldOwner(worldId) || isOwner(uid) || isAdmin());
+      }
+
+      match /messages/{messageId} {
+        allow get: if isWorldMember(worldId) || isAdmin();
+        allow list: if isWorldMember(worldId) || isAdmin();
+        allow create: if isVerified() && isWorldMember(worldId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(request.resource.data, 'world');
+        allow update: if false;
+        allow delete: if isVerified() && (isWorldOwner(worldId) || isAdmin());
+      }
+    }
+
+    match /worldInviteCodes/{code} {
+      allow get: if isSignedIn() && isValidInviteCode(code);
+      allow list: if false;
+      allow create, update: if isVerified() && isValidInviteCode(code) &&
+        isValidInviteCodeDoc(request.resource.data, code) &&
+        request.resource.data.ownerUid == request.auth.uid;
+      allow delete: if isVerified() && resource.data.ownerUid == request.auth.uid;
+    }
+
+    match /directMessages/{pairId}/messages/{messageId} {
+      allow get: if isPairParticipant(pairId);
+      allow list: if isPairParticipant(pairId);
+      allow create: if isVerified() && isPairParticipant(pairId) &&
+        isValidId(messageId) &&
+        isValidChatMessage(request.resource.data, 'direct');
+      allow update: if false;
+      allow delete: if isVerified() && isPairParticipant(pairId) &&
+        resource.data.senderUid == request.auth.uid;
+    }
+
+    match /worldInvites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) &&
+        (resource.data.fromUid == request.auth.uid ||
+         resource.data.toUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (resource.data.fromUid == request.auth.uid ||
+         resource.data.toUid == request.auth.uid);
+      allow create: if isVerified() && isValidId(inviteId) &&
+        isValidWorldInvite(request.resource.data) &&
+        request.resource.data.fromUid == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        isValidTimestamp(request.resource.data.createdAt);
+      allow update: if isVerified() && isValidId(inviteId) &&
+        resource.data.toUid == request.auth.uid &&
+        resource.data.status == 'pending' &&
+        request.resource.data.status in ['accepted', 'dismissed'] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if isVerified() && isValidId(inviteId) &&
+        (resource.data.fromUid == request.auth.uid ||
+         resource.data.toUid == request.auth.uid);
+    }
+  }
+}

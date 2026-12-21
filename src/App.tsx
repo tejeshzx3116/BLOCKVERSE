@@ -1,16 +1,48 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { AddonModal } from './components/AddonModal';
+import { AuthModal } from './components/AuthModal';
 import { CreditsScreen } from './components/CreditsScreen';
+import { FriendsModal } from './components/FriendsModal';
 import { GameHud } from './components/GameHud';
 import { InventoryModal } from './components/InventoryModal';
 import { DeathScreen, ExitScreen, MainMenu, PauseMenu } from './components/Menus';
 import { MobileControls, RotateLandscapeBanner } from './components/MobileControls';
+import { MultiplayerHud } from './components/MultiplayerHud';
+import { ActiveMpLaunch, MultiplayerModal } from './components/MultiplayerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { StationModal } from './components/StationModal';
 import { TexturePackModal } from './components/TexturePackModal';
+import { WardrobeModal } from './components/WardrobeModal';
 import { ChestModal, FurnaceModal } from './components/WorkstationModals';
+import { testConnection } from './firebase';
 import { AddonRecord, loadAllAddons } from './game/addons';
+import {
+  toAppearancePayload,
+  WardrobeStateData,
+} from './game/character/cosmeticCatalog';
 import { BlockverseEngine } from './game/engine';
+import {
+  ChatMessagePacket,
+  LivePresenceEntry,
+  MultiplayerClient,
+  RemotePlayerSnapshot,
+} from './game/multiplayer/mpClient';
+import {
+  blockPlayer,
+  loadLocalWardrobe,
+  loadUserProfile,
+  loadWardrobeForUser,
+  saveWardrobeForUser,
+  subscribeAuth,
+  submitReport,
+  UserProfileData,
+} from './game/multiplayer/socialService';
+import { VoiceManager } from './game/multiplayer/voiceManager';
+import {
+  loadPrivateWorldEdits,
+  savePrivateWorldChunkEdits,
+} from './game/multiplayer/worldRegistryService';
 import {
   createEmptyEquipment,
   createStarterInventory,
@@ -111,6 +143,29 @@ export default function App() {
   const [orientationLockFailed, setOrientationLockFailed] = useState(false);
   const [dismissedPortraitBanner, setDismissedPortraitBanner] = useState(false);
 
+  // Online Multiplayer, Auth, Wardrobe (main menu only), Friends & Voice state
+  const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const voiceRef = useRef<VoiceManager | null>(null);
+  const pendingChunkEditsRef = useRef<Map<string, number>>(new Map());
+  const chunkFlushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfileData | null>(null);
+  const [wardrobe, setWardrobe] = useState<WardrobeStateData>(() => loadLocalWardrobe());
+  const [showAuth, setShowAuth] = useState(false);
+  const [showWardrobe, setShowWardrobe] = useState(false);
+  const [showFriends, setShowFriends] = useState(false);
+  const [showMultiplayer, setShowMultiplayer] = useState(false);
+  const [inviteJoinCode, setInviteJoinCode] = useState('');
+  const [presenceMap, setPresenceMap] = useState<Map<string, LivePresenceEntry>>(() => new Map());
+
+  const [activeMp, setActiveMp] = useState<ActiveMpLaunch | null>(null);
+  const [mpConnState, setMpConnState] = useState<'connected' | 'reconnecting' | 'disconnected'>('connected');
+  const [mpPlayers, setMpPlayers] = useState<RemotePlayerSnapshot[]>([]);
+  const [mpChat, setMpChat] = useState<ChatMessagePacket[]>([]);
+  const [cameraMode, setCameraMode] = useState<'first' | 'third'>('first');
+  const [inviteToast, setInviteToast] = useState<string | null>(null);
+
   const isTouchDevice = useMemo(() => {
     if (typeof window === 'undefined') return false;
     return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -206,10 +261,57 @@ export default function App() {
     });
 
     engineRef.current = engine;
+    engine.setLocalAppearance(toAppearancePayload(loadLocalWardrobe()));
 
     return () => {
       engine.dispose();
       engineRef.current = null;
+    };
+  }, []);
+
+  // Verify live Firestore connectivity & subscribe to Firebase Auth state
+  useEffect(() => {
+    void testConnection();
+    const mp = new MultiplayerClient();
+    mpClientRef.current = mp;
+    voiceRef.current = new VoiceManager(mp);
+
+    const unsub = subscribeAuth((user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setProfile(null);
+        return;
+      }
+      void (async () => {
+        try {
+          const [prof, wData] = await Promise.all([
+            loadUserProfile(user.uid),
+            loadWardrobeForUser(user.uid),
+          ]);
+          setWardrobe(wData);
+          engineRef.current?.setLocalAppearance(toAppearancePayload(wData));
+          if (prof) {
+            setProfile(prof);
+            await mp.connectPresence(
+              prof.username,
+              (entries) => setPresenceMap(entries),
+              (inv) => {
+                setInviteToast(`${inv.fromUsername} invited you to ${inv.worldName} (${inv.inviteCode})`);
+                window.setTimeout(() => setInviteToast(null), 6500);
+              }
+            );
+          }
+        } catch (err) {
+          console.warn('[Auth] Hydration warning:', err);
+        }
+      })();
+    });
+
+    return () => {
+      unsub();
+      if (chunkFlushTimerRef.current) clearInterval(chunkFlushTimerRef.current);
+      voiceRef.current?.disable();
+      void mp.dispose();
     };
   }, []);
 
@@ -312,7 +414,168 @@ export default function App() {
     enterPlaying(false);
   };
 
+  const handleLeaveMultiplayer = useCallback(async () => {
+    if (chunkFlushTimerRef.current) {
+      clearInterval(chunkFlushTimerRef.current);
+      chunkFlushTimerRef.current = null;
+    }
+    if (activeMp && !activeMp.isPublic && profile && pendingChunkEditsRef.current.size > 0) {
+      await savePrivateWorldChunkEdits(activeMp.worldId, profile.uid, pendingChunkEditsRef.current);
+      pendingChunkEditsRef.current.clear();
+    }
+    voiceRef.current?.disable();
+    await mpClientRef.current?.leaveWorld();
+    engineRef.current?.exitMultiplayerWorld();
+    setActiveMp(null);
+    setMpPlayers([]);
+    setMpChat([]);
+    setCameraMode('first');
+    engineRef.current?.setScreen('menu');
+  }, [activeMp, profile]);
+
+  const handleLaunchMultiplayer = useCallback(
+    async (launch: ActiveMpLaunch) => {
+      const mp = mpClientRef.current;
+      const engine = engineRef.current;
+      if (!mp || !engine || !profile) {
+        setShowAuth(true);
+        return;
+      }
+      setShowWardrobe(false); // Strictly locked during active survival/multiplayer
+      setMpChat([]);
+      setMpPlayers([]);
+      setCameraMode('first');
+      pendingChunkEditsRef.current.clear();
+
+      // Load saved sparse chunk edits for private worlds
+      const initialEdits = !launch.isPublic ? await loadPrivateWorldEdits(launch.worldId) : undefined;
+      engine.startMultiplayerWorld(launch.seed, launch.gameMode, launch.worldName);
+      if (initialEdits) {
+        engine.applyServerEditsSnapshot(initialEdits);
+      }
+
+      const spawn = engine.getPlayerPositionSnapshot();
+      try {
+        await mp.joinWorld(
+          {
+            isPublic: launch.isPublic,
+            worldId: launch.worldId,
+            worldName: launch.worldName,
+            username: profile.username,
+            seed: launch.seed,
+            gameMode: launch.gameMode,
+            pvpEnabled: launch.pvpEnabled,
+            difficulty: launch.difficulty,
+            maxPlayers: launch.maxPlayers,
+            ownerUid: launch.ownerUid,
+            moderatorUids: launch.moderatorUids,
+            bannedUids: launch.bannedUids,
+            spawnX: spawn.x,
+            spawnY: spawn.y,
+            spawnZ: spawn.z,
+            appearance: toAppearancePayload(wardrobe),
+            initialEdits,
+          },
+          {
+            onWorldEditsSnapshot: (edits, meta) => engine.applyServerEditsSnapshot(edits, meta),
+            onPortalRegistered: (portal) => engine.upsertRemotePortal(portal),
+            onBlockUpdated: (pkt) => {
+              const dim = pkt.dimension === 'inferno' ? 'inferno' : 'overworld';
+              if (pkt.byUid !== profile.uid) {
+                engine.applyRemoteBlockEdit(pkt.x, pkt.y, pkt.z, pkt.blockId, dim);
+              }
+              if (!launch.isPublic && dim === 'overworld') {
+                pendingChunkEditsRef.current.set(`${pkt.x},${pkt.y},${pkt.z}`, pkt.blockId);
+              }
+            },
+            onBlockRejected: (pkt) => {
+              const dim = pkt.dimension === 'inferno' ? 'inferno' : 'overworld';
+              engine.applyRemoteBlockEdit(pkt.x, pkt.y, pkt.z, pkt.restoreBlockId, dim);
+            },
+            onChatMessage: (msg) => {
+              setMpChat((prev) => [...prev.slice(-79), msg]);
+            },
+            onTakeDamage: (pkt) => {
+              engine.applyServerDamage(pkt.amount, pkt.fromUsername);
+            },
+            onPositionCorrect: (pos) => {
+              engine.applyServerPositionCorrection(pos.x, pos.y, pos.z);
+            },
+            onKicked: () => {
+              void handleLeaveMultiplayer();
+            },
+            onConnectionState: (st) => {
+              setMpConnState(st);
+            },
+            onPlayersChange: (players, mySid) => {
+              setMpPlayers(players);
+              engine.syncRemotePlayers(players, mySid);
+              voiceRef.current?.syncPeers(
+                players,
+                mySid,
+                engine.getPlayerPositionSnapshot(),
+                engine.getDimension()
+              );
+            },
+            onWorldTime: (t, d) => engine.applyServerTime(t, d),
+            onRtcSignal: (pkt) => {
+              void voiceRef.current?.handleSignal(pkt.fromSessionId, pkt.signal);
+            },
+          }
+        );
+
+        engine.setMultiplayerHooks({
+          onMove: (pkt) => mp.sendMove(pkt),
+          onBlockEdit: (x, y, z, blockId, action, prevBlockId, dimension) => {
+            mp.sendBlockEdit(x, y, z, blockId, action, prevBlockId, dimension);
+            if (!launch.isPublic && dimension === 'overworld') {
+              pendingChunkEditsRef.current.set(`${x},${y},${z}`, blockId);
+            }
+          },
+          onPortalEnter: (toDim, x, y, z) => mp.sendPortalEnter(toDim, x, y, z),
+          onPortalRegister: (portal) => mp.sendPortalRegister(portal),
+        });
+
+        // Periodically flush private world block deltas to Firestore
+        if (chunkFlushTimerRef.current) clearInterval(chunkFlushTimerRef.current);
+        if (!launch.isPublic) {
+          chunkFlushTimerRef.current = setInterval(() => {
+            if (pendingChunkEditsRef.current.size > 0) {
+              const snapshot = new Map(pendingChunkEditsRef.current);
+              pendingChunkEditsRef.current.clear();
+              void savePrivateWorldChunkEdits(launch.worldId, profile.uid, snapshot);
+            }
+          }, 12000);
+        }
+
+        setActiveMp(launch);
+        setMpConnState('connected');
+        enterPlaying(true);
+      } catch (err) {
+        console.error('[MP] Join failed:', err);
+        engine.exitMultiplayerWorld();
+        setWorldLoadError(err instanceof Error ? err.message : 'Unable to connect to multiplayer server.');
+        engine.setScreen('menu');
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [profile, wardrobe, handleLeaveMultiplayer]
+  );
+
+  const handleSaveWardrobe = useCallback(
+    async (next: WardrobeStateData) => {
+      setWardrobe(next);
+      engineRef.current?.setLocalAppearance(toAppearancePayload(next));
+      await saveWardrobeForUser(firebaseUser?.uid, next);
+    },
+    [firebaseUser?.uid]
+  );
+
   const handleSaveAndQuit = () => {
+    if (activeMp) {
+      void handleLeaveMultiplayer();
+      return;
+    }
     engineRef.current?.saveNow(false);
     refreshWorlds();
     engineRef.current?.setScreen('menu');
@@ -374,13 +637,25 @@ export default function App() {
           worlds={worlds}
           activeWorldId={activeWorldId}
           worldLoadError={worldLoadError}
+          usernameLabel={profile?.username || null}
           onDismissWorldError={() => setWorldLoadError(null)}
           onPlayWorld={(worldId) => void handlePlayWorld(worldId)}
           onDeleteWorld={handleDeleteWorld}
           onNewWorld={handleNewWorld}
+          onOpenMultiplayer={() => setShowMultiplayer(true)}
+          onOpenWardrobe={() => setShowWardrobe(true)}
+          onOpenFriends={() => setShowFriends(true)}
+          onOpenAccount={() => setShowAuth(true)}
           onOpenSettings={() => setShowSettings(true)}
           onOpenCredits={() => setShowCredits(true)}
         />
+      )}
+
+      {/* Subtle incoming world invite toast */}
+      {inviteToast && (
+        <div className="fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-lg border border-emerald-400/40 bg-[#0e1318]/92 px-4 py-2 text-xs font-semibold text-emerald-200 shadow-xl backdrop-blur-md">
+          {inviteToast}
+        </div>
       )}
 
       {/* Official Creator Credits Screen */}
@@ -402,14 +677,15 @@ export default function App() {
               engineRef.current?.saveNow(false);
               engineRef.current?.setScreen('paused');
             }}
+            onSkipCinematic={() => engineRef.current?.skipDimensionalTravel()}
           />
-          {showRotateNotice && (
+          {showRotateNotice && !hud.cinematicActive && (
             <RotateLandscapeBanner
               onTryLock={() => void enterFullscreenAndLandscape()}
               onDismiss={() => setDismissedPortraitBanner(true)}
             />
           )}
-          {showTouchControls && (
+          {showTouchControls && !hud.cinematicActive && (
             <MobileControls
               gameMode={hud.gameMode}
               isFlying={hud.isFlying}
@@ -419,6 +695,39 @@ export default function App() {
               onAction={(action, active) => engineRef.current?.setTouchAction(action, active)}
               onToggleFlight={() => engineRef.current?.toggleFlight()}
               onPlaceOrUse={() => engineRef.current?.triggerPlaceOrUse()}
+            />
+          )}
+          {activeMp && profile && (
+            <MultiplayerHud
+              worldName={activeMp.worldName}
+              isPublic={activeMp.isPublic}
+              inviteCode={activeMp.inviteCode}
+              connectionState={mpConnState}
+              cameraMode={cameraMode}
+              players={mpPlayers}
+              mySessionId={mpClientRef.current?.sessionId || ''}
+              myUid={profile.uid}
+              chatMessages={mpChat}
+              voiceManager={voiceRef.current}
+              onToggleCamera={() => {
+                const next = engineRef.current?.toggleCameraPerspective() ?? 'first';
+                setCameraMode(next);
+              }}
+              onWave={() => {
+                engineRef.current?.triggerLocalWave();
+                mpClientRef.current?.sendWave();
+              }}
+              onSendChat={(text, channel, toSessionId) =>
+                mpClientRef.current?.sendChat(text, channel, toSessionId)
+              }
+              onModAction={(action, sid) => mpClientRef.current?.sendModAction(action, sid)}
+              onBlockPlayer={(uid, uname) => {
+                void blockPlayer(profile.uid, uid, uname);
+              }}
+              onReportPlayer={(uid, uname, cat, details) => {
+                void submitReport(profile, uid, uname, activeMp.worldId, cat, details);
+              }}
+              onLeaveMultiplayer={() => void handleLeaveMultiplayer()}
             />
           )}
         </>
@@ -589,6 +898,69 @@ export default function App() {
           onClose={() => setShowAddons(false)}
         />
       )}
+
+      {/* Main-Menu-Only 3D Wardrobe Studio */}
+      {screen === 'menu' && (
+        <WardrobeModal
+          open={showWardrobe}
+          wardrobe={wardrobe}
+          onSaveWardrobe={handleSaveWardrobe}
+          onClose={() => setShowWardrobe(false)}
+        />
+      )}
+
+      {/* Account Sign-In & Unique Username Modal */}
+      <AuthModal
+        open={showAuth}
+        firebaseUser={firebaseUser}
+        profile={profile}
+        onProfileReady={(prof) => {
+          setProfile(prof);
+          void mpClientRef.current?.connectPresence(
+            prof.username,
+            (entries) => setPresenceMap(entries),
+            (inv) => {
+              setInviteToast(`${inv.fromUsername} invited you to ${inv.worldName} (${inv.inviteCode})`);
+              window.setTimeout(() => setInviteToast(null), 6500);
+            }
+          );
+        }}
+        onSignedOut={() => {
+          setProfile(null);
+          setPresenceMap(new Map());
+        }}
+        onClose={() => setShowAuth(false)}
+      />
+
+      {/* Friends, Invites, Block, Report & Privacy Modal */}
+      <FriendsModal
+        open={showFriends}
+        profile={profile}
+        presenceMap={presenceMap}
+        onProfileChange={setProfile}
+        onAcceptWorldInvite={(code) => {
+          setInviteJoinCode(code);
+          setShowMultiplayer(true);
+        }}
+        onRequireAuth={() => setShowAuth(true)}
+        onClose={() => setShowFriends(false)}
+      />
+
+      {/* Multiplayer Hub: Public Server Browser & Private Worlds */}
+      <MultiplayerModal
+        open={showMultiplayer}
+        profile={profile}
+        initialJoinCode={inviteJoinCode}
+        onLaunchMultiplayer={(launch) => void handleLaunchMultiplayer(launch)}
+        onInvitePing={(toUid, worldId, worldName, code) =>
+          mpClientRef.current?.pingWorldInvite(toUid, worldId, worldName, code)
+        }
+        onRequireAuth={() => setShowAuth(true)}
+        onClose={() => {
+          setShowMultiplayer(false);
+          setInviteJoinCode('');
+        }}
+      />
     </div>
   );
 }

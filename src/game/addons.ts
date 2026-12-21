@@ -3,6 +3,7 @@ import {
   listStoredAddons,
   saveStoredAddon,
 } from './customStore';
+import { ALL_BIOMES, normalizeLegacyBiome } from './biomes';
 import { BiomeType, BlockType, ItemId } from './types';
 
 export type AddonCategory = 'mobs' | 'blocks' | 'audio' | 'structures';
@@ -72,7 +73,7 @@ export interface AddonRecord {
   rules?: AddonRuleFlags;
 }
 
-const VALID_BIOMES: BiomeType[] = ['Plains', 'Forest', 'Desert', 'Mountains', 'Snowy Peaks', 'River'];
+const VALID_BIOMES: BiomeType[] = ALL_BIOMES;
 const VALID_BASE_SPECIES: AddonMobDef['baseSpecies'][] = [
   'cow',
   'sheep',
@@ -127,7 +128,7 @@ export const STARTER_ADDONS: AddonRecord[] = [
         walkSpeed: 2.3,
         attackDamage: 0,
         hostile: false,
-        biomes: ['Snowy Peaks', 'Mountains'],
+        biomes: ['Snowy Mountains', 'Mountains'],
         dropItem: BlockType.ICE,
       },
       {
@@ -252,7 +253,10 @@ export function validateAndNormalizeAddonJson(
         ? (m.baseSpecies as AddonMobDef['baseSpecies'])
         : 'sheep';
       const biomes: BiomeType[] = Array.isArray(m.biomes)
-        ? m.biomes.filter((b): b is BiomeType => VALID_BIOMES.includes(b as BiomeType))
+        ? m.biomes
+            .filter((b): b is string => typeof b === 'string')
+            .map((b) => normalizeLegacyBiome(b))
+            .filter((b, idx, arr) => VALID_BIOMES.includes(b) && arr.indexOf(b) === idx)
         : ['Plains'];
       mobs.push({
         id: typeof m.id === 'string' && m.id.trim() ? m.id.trim().slice(0, 32) : `${id}_mob_${mobs.length}`,
@@ -327,7 +331,7 @@ export function validateAndNormalizeAddonJson(
         if (!part || typeof part !== 'object') continue;
         const p = part as Record<string, unknown>;
         const bt = Number(p.block);
-        if (!Number.isInteger(bt) || bt < 1 || bt > 76) continue;
+        if (!Number.isInteger(bt) || bt < 1 || bt > 110) continue;
         safeBlocks.push({
           dx: Math.round(clamp(Number(p.dx) || 0, -5, 5)),
           dy: Math.round(clamp(Number(p.dy) || 1, 0, 10)),
@@ -337,7 +341,10 @@ export function validateAndNormalizeAddonJson(
       }
       if (safeBlocks.length === 0) continue;
       const biomes: BiomeType[] = Array.isArray(st.biomes)
-        ? st.biomes.filter((b): b is BiomeType => VALID_BIOMES.includes(b as BiomeType))
+        ? st.biomes
+            .filter((b): b is string => typeof b === 'string')
+            .map((b) => normalizeLegacyBiome(b))
+            .filter((b, idx, arr) => VALID_BIOMES.includes(b) && arr.indexOf(b) === idx)
         : ['Plains'];
       structures.push({
         id: typeof st.id === 'string' && st.id.trim() ? st.id.trim().slice(0, 32) : `${id}_st_${structures.length}`,

@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Award,
   Feather,
+  Globe,
   LogOut,
   Play,
   Plus,
@@ -12,7 +13,10 @@ import {
   Settings,
   Shield,
   Skull,
+  Sparkles,
   Trash2,
+  UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { normalizeGameMode } from '../game/gameModeRules';
@@ -22,10 +26,15 @@ interface MainMenuProps {
   worlds: WorldSummary[];
   activeWorldId: string | null;
   worldLoadError: string | null;
+  usernameLabel?: string | null;
   onDismissWorldError: () => void;
   onPlayWorld: (worldId: string) => void;
   onDeleteWorld: (worldId: string) => void;
   onNewWorld: (seed: number | undefined, mode: GameMode, name: string | undefined) => void;
+  onOpenMultiplayer: () => void;
+  onOpenWardrobe: () => void;
+  onOpenFriends: () => void;
+  onOpenAccount: () => void;
   onOpenSettings: () => void;
   onOpenCredits: () => void;
 }
@@ -123,10 +132,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   worlds,
   activeWorldId,
   worldLoadError,
+  usernameLabel,
   onDismissWorldError,
   onPlayWorld,
   onDeleteWorld,
   onNewWorld,
+  onOpenMultiplayer,
+  onOpenWardrobe,
+  onOpenFriends,
+  onOpenAccount,
   onOpenSettings,
   onOpenCredits,
 }) => {
@@ -190,33 +204,73 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         {!showPlayOverlay ? (
           <nav
             aria-label="Main Menu"
-            className="pointer-events-auto w-full max-w-[260px] sm:max-w-[290px] flex flex-col gap-2.5 sm:gap-3"
+            className="pointer-events-auto w-full max-w-[270px] sm:max-w-[300px] flex flex-col gap-2 sm:gap-2.5"
           >
             <button
               type="button"
               onClick={handleOpenPlay}
-              className="w-full py-3.5 sm:py-4 px-6 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] border-b-4 border-emerald-700 text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(6,24,18,0.45)] transition-all whitespace-nowrap cursor-pointer"
+              className="w-full py-3 sm:py-3.5 px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] border-b-4 border-emerald-700 text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(6,24,18,0.45)] transition-all whitespace-nowrap cursor-pointer"
             >
               <Play className="w-5 h-5 fill-current" />
-              <span>PLAY</span>
+              <span>SINGLEPLAYER</span>
             </button>
 
             <button
               type="button"
-              onClick={onOpenSettings}
-              className="w-full py-3 px-6 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-sm sm:text-base tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              onClick={onOpenMultiplayer}
+              className="w-full py-3 px-5 rounded-md bg-sky-500 hover:bg-sky-400 active:scale-[0.98] border-b-4 border-sky-700 text-slate-950 font-display font-bold text-sm sm:text-base tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(8,22,42,0.45)] transition-all whitespace-nowrap cursor-pointer"
             >
-              <Settings className="w-4 h-4 text-sky-300" />
-              <span>SETTINGS</span>
+              <Globe className="w-4 h-4" />
+              <span>MULTIPLAYER</span>
             </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onOpenWardrobe}
+                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                <span>WARDROBE</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenFriends}
+                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Users className="w-3.5 h-3.5 text-sky-300" />
+                <span>FRIENDS</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-sky-300" />
+                <span>SETTINGS</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenCredits}
+                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5 text-amber-300" />
+                <span>CREDITS</span>
+              </button>
+            </div>
 
             <button
               type="button"
-              onClick={onOpenCredits}
-              className="w-full py-3 px-6 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-sm sm:text-base tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              onClick={onOpenAccount}
+              className="mt-0.5 py-2 px-4 rounded-md bg-[#0c141f]/75 hover:bg-[#162436]/90 border border-white/15 text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
             >
-              <Award className="w-4 h-4 text-amber-300" />
-              <span>CREDITS</span>
+              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+              <span>{usernameLabel ? `Account · ${usernameLabel}` : 'Sign In for Multiplayer'}</span>
             </button>
           </nav>
         ) : (

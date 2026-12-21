@@ -54,7 +54,27 @@ export const DEFAULT_SETTINGS: GameSettings = {
   touchMode: 'auto',
   weatherMode: 'dynamic',
   showCoords: true,
+  cinematicEffects: 'full',
+  cinematicVolume: 0.85,
 };
+
+const DIM_TRAVEL_COMPLETED_KEY = 'blockverse_dim_travel_done_v1';
+
+export function hasCompletedDimensionalTravel(): boolean {
+  try {
+    return localStorage.getItem(DIM_TRAVEL_COMPLETED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markDimensionalTravelCompleted(): void {
+  try {
+    localStorage.setItem(DIM_TRAVEL_COMPLETED_KEY, '1');
+  } catch {
+    // Ignore storage quota / privacy mode
+  }
+}
 
 export function emptySlot(): InventorySlot {
   return { item: null, count: 0 };
@@ -305,6 +325,52 @@ export function migrateWorldSaveData(parsed: WorldSaveData, fallbackId?: string)
     parsed.name?.trim() ||
     (id === LEGACY_WORLD_ID ? 'Previous World' : `World ${Math.abs(parsed.seed) % 9999}`);
 
+  const dimension = parsed.dimension === 'inferno' ? 'inferno' : 'overworld';
+
+  const migratedInferno = parsed.inferno
+    ? {
+        modifiedBlocks: Array.isArray(parsed.inferno.modifiedBlocks)
+          ? parsed.inferno.modifiedBlocks
+          : [],
+        chests: Array.isArray(parsed.inferno.chests)
+          ? parsed.inferno.chests.map(([k, slots]): [string, InventorySlot[]] => [
+              k,
+              Array.isArray(slots) ? slots.map((s) => normalizeSlot(s)) : createEmptyChestSlots(),
+            ])
+          : [],
+        furnaces: Array.isArray(parsed.inferno.furnaces)
+          ? parsed.inferno.furnaces.map(([k, f]): [string, FurnaceState] => [
+              k,
+              {
+                ...createEmptyFurnaceState(),
+                ...f,
+                input: normalizeSlot(f?.input),
+                fuel: normalizeSlot(f?.fuel),
+                output: normalizeSlot(f?.output),
+              },
+            ])
+          : [],
+        stations: Array.isArray(parsed.inferno.stations)
+          ? parsed.inferno.stations.filter((entry): entry is [string, StationState] =>
+              Boolean(entry && entry[1] && entry[1].type)
+            )
+          : [],
+      }
+    : undefined;
+
+  const migratedPortals = Array.isArray(parsed.portals)
+    ? parsed.portals.filter(
+        (p) =>
+          p &&
+          typeof p.id === 'string' &&
+          (p.dim === 'overworld' || p.dim === 'inferno') &&
+          Number.isFinite(p.x) &&
+          Number.isFinite(p.y) &&
+          Number.isFinite(p.z) &&
+          (p.axis === 'x' || p.axis === 'z')
+      )
+    : undefined;
+
   return {
     ...parsed,
     version: 6,
@@ -317,7 +383,7 @@ export function migrateWorldSaveData(parsed: WorldSaveData, fallbackId?: string)
     spawnOverride: migratedSpawnOverride,
     player: {
       ...parsed.player,
-      y: parsed.player.y + dy,
+      y: parsed.player.y + (dimension === 'overworld' ? dy : 0),
       isFlying: gameMode === 'creative' ? Boolean(parsed.player.isFlying) : false,
     },
     inventory: normalizeInventory(parsed.inventory),
@@ -326,6 +392,9 @@ export function migrateWorldSaveData(parsed: WorldSaveData, fallbackId?: string)
     chests: migratedChests,
     furnaces: migratedFurnaces,
     stations: Array.from(stationsMap.entries()),
+    dimension,
+    ...(migratedInferno ? { inferno: migratedInferno } : {}),
+    ...(migratedPortals ? { portals: migratedPortals } : {}),
   };
 }
 

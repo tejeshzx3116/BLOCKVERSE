@@ -58,6 +58,51 @@ const NATURE_BLOCKS = new Set<number>([
   BlockType.DIAMOND_ORE,
   BlockType.EMERALD_ORE,
   BlockType.CRYSTAL_ORE,
+  BlockType.VOLCANIC_ORE,
+  BlockType.MUD,
+  BlockType.MOSS,
+  BlockType.PACKED_ICE,
+  BlockType.VOLCANIC_ASH,
+  BlockType.JUNGLE_WOOD,
+  BlockType.ACACIA_WOOD,
+  BlockType.SWAMP_WOOD,
+  BlockType.PALM_WOOD,
+  BlockType.JUNGLE_LEAVES,
+  BlockType.ACACIA_LEAVES,
+  BlockType.SPRUCE_LEAVES,
+  BlockType.PALM_LEAVES,
+  BlockType.SWAMP_LEAVES,
+  BlockType.TALL_GRASS,
+  BlockType.FERN,
+  BlockType.DEAD_BUSH,
+  BlockType.REEDS,
+  BlockType.LILY_PAD,
+  BlockType.KELP,
+  BlockType.ASH_BLOCK,
+  BlockType.ASH_SOIL,
+  BlockType.INFERNAL_SOIL,
+  BlockType.SULFUR_SOIL,
+  BlockType.SULFUR_ROCK,
+  BlockType.EMBER_LOG,
+  BlockType.EMBER_LEAVES,
+  BlockType.CRIMSON_FUNGI_BLOCK,
+  BlockType.CRIMSON_STEM,
+  BlockType.GLOW_CAP,
+  BlockType.ASH_SHRUB,
+  BlockType.INFERNAL_FLOWER,
+  BlockType.SULFUR_REED,
+  BlockType.FROST_FERN,
+  BlockType.IGNITE_ORE,
+  BlockType.INFERNO_QUARTZ_ORE,
+  BlockType.SULFUR_ORE,
+  BlockType.RIME_ICE,
+  BlockType.FROST_ASH,
+  BlockType.VOIDSTONE,
+  BlockType.CRACKED_VOIDSTONE,
+  BlockType.ABYSSAL_SLATE,
+  BlockType.VOIDSOIL,
+  BlockType.VOID_MYCELIUM,
+  BlockType.RIFT_OBSIDIAN,
 ]);
 
 const DECORATION_BLOCKS = new Set<number>([
@@ -76,6 +121,19 @@ const DECORATION_BLOCKS = new Set<number>([
   BlockType.CONCRETE_SLATE,
   BlockType.CONCRETE_AMBER,
   BlockType.MOSSY_STONE,
+  BlockType.MOSSY_BRICKS,
+  BlockType.WILDFLOWER,
+  BlockType.CORAL_PINK,
+  BlockType.CORAL_BLUE,
+  BlockType.CORAL_GOLD,
+  BlockType.GLOW_FLORA,
+  BlockType.MAGMA,
+  BlockType.GLOWING_OBSIDIAN,
+  BlockType.CRIMSON_CRYSTAL,
+  BlockType.EMBER_LAMP,
+  BlockType.FROST_OBSIDIAN,
+  BlockType.VOID_CRYSTAL,
+  BlockType.ANOMALY_LATTICE,
 ]);
 
 const REDSTONE_ITEMS = new Set<string>([
@@ -196,7 +254,13 @@ export function isLightSourceItem(item: ItemId | null | undefined): boolean {
     item === BlockType.LANTERN ||
     item === BlockType.CAMPFIRE ||
     item === BlockType.REDSTONE_LAMP ||
-    item === BlockType.RESPAWN_ANCHOR
+    item === BlockType.RESPAWN_ANCHOR ||
+    item === BlockType.GLOW_FLORA ||
+    item === BlockType.MAGMA ||
+    item === BlockType.EMBER_LAMP ||
+    item === BlockType.GLOWING_OBSIDIAN ||
+    item === BlockType.CRIMSON_CRYSTAL ||
+    item === BlockType.GLOW_CAP
   );
 }
 

@@ -79,6 +79,136 @@ export enum BlockType {
   CHISELED_STONE = 74,
   CUT_SANDSTONE = 75,
   SMOOTH_STONE = 76,
+  // Stage 3 Overworld 16-Biome Ecosystem Blocks (append-only for save compatibility)
+  BASALT = 77,
+  VOLCANIC_ROCK = 78,
+  VOLCANIC_ASH = 79,
+  MAGMA = 80,
+  LAVA = 81,
+  VOLCANIC_ORE = 82,
+  MUD = 83,
+  MOSS = 84,
+  PACKED_ICE = 85,
+  JUNGLE_WOOD = 86,
+  ACACIA_WOOD = 87,
+  SWAMP_WOOD = 88,
+  PALM_WOOD = 89,
+  JUNGLE_LEAVES = 90,
+  ACACIA_LEAVES = 91,
+  SPRUCE_LEAVES = 92,
+  PALM_LEAVES = 93,
+  SWAMP_LEAVES = 94,
+  TALL_GRASS = 95,
+  FERN = 96,
+  WILDFLOWER = 97,
+  DEAD_BUSH = 98,
+  REEDS = 99,
+  LILY_PAD = 100,
+  KELP = 101,
+  CORAL_PINK = 102,
+  CORAL_BLUE = 103,
+  CORAL_GOLD = 104,
+  GLOW_FLORA = 105,
+  JUNGLE_PLANKS = 106,
+  ACACIA_PLANKS = 107,
+  SWAMP_PLANKS = 108,
+  PALM_PLANKS = 109,
+  MOSSY_BRICKS = 110,
+  // Stage 4 Inferno Dimension Blocks (append-only for save compatibility)
+  INFERNO_PORTAL = 111,
+  INFERNAL_STONE = 112,
+  SCORCHED_BASALT = 113,
+  POLISHED_BASALT = 114,
+  BASALT_BRICKS = 115,
+  FRACTURED_OBSIDIAN = 116,
+  GLOWING_OBSIDIAN = 117,
+  ASH_BLOCK = 118,
+  ASH_SOIL = 119,
+  INFERNAL_SOIL = 120,
+  SULFUR_SOIL = 121,
+  SULFUR_ROCK = 122,
+  EMBER_LOG = 123,
+  EMBER_PLANKS = 124,
+  EMBER_LEAVES = 125,
+  CRIMSON_FUNGI_BLOCK = 126,
+  CRIMSON_STEM = 127,
+  GLOW_CAP = 128,
+  ASH_SHRUB = 129,
+  INFERNAL_FLOWER = 130,
+  SULFUR_REED = 131,
+  FROST_FERN = 132,
+  IGNITE_ORE = 133,
+  INFERNO_QUARTZ_ORE = 134,
+  SULFUR_ORE = 135,
+  CRIMSON_CRYSTAL = 136,
+  EMBER_LAMP = 137,
+  FROST_OBSIDIAN = 138,
+  RIME_ICE = 139,
+  FROST_ASH = 140,
+  // Part 1: THE VOID original terrain materials (append-only for save compatibility)
+  VOIDSTONE = 141,
+  CRACKED_VOIDSTONE = 142,
+  ABYSSAL_SLATE = 143,
+  VOIDSOIL = 144,
+  VOID_MYCELIUM = 145,
+  VOID_CRYSTAL = 146,
+  RIFT_OBSIDIAN = 147,
+  ANOMALY_LATTICE = 148,
+}
+
+export type DimensionId = 'overworld' | 'inferno' | 'void';
+
+export type VoidGravityMode =
+  | 'normal'
+  | 'low'
+  | 'inverted'
+  | 'sideways'
+  | 'unstable'
+  | 'ancient';
+
+export interface VoidSphereState {
+  id: number;
+  active: boolean;
+}
+
+export interface VoidProgressionState {
+  guardianDefeated: boolean;
+  guardianEnergy: number;
+  spheres: VoidSphereState[];
+  outerRegionsUnlocked: boolean;
+}
+
+export interface PortalLinkRecord {
+  id: string;
+  dim: DimensionId;
+  x: number;
+  y: number;
+  z: number;
+  axis: 'x' | 'z';
+  linkedDim?: DimensionId;
+  linkedX?: number;
+  linkedY?: number;
+  linkedZ?: number;
+}
+
+export interface DimensionSaveData {
+  modifiedBlocks: Array<[string, number]>;
+  chests?: Array<[string, InventorySlot[]]>;
+  furnaces?: Array<[string, FurnaceState]>;
+  stations?: Array<[string, StationState]>;
+  creatures?: Array<{
+    kind: string;
+    x: number;
+    y: number;
+    z: number;
+    hp: number;
+    variant?: string;
+    markVariant?: string;
+    isBaby?: boolean;
+    tamed?: boolean;
+    angryTimer?: number;
+  }>;
+  voidState?: VoidProgressionState;
 }
 
 export type ItemId = BlockType | string;
@@ -126,6 +256,7 @@ export type SpecialActionType =
   | 'spawn_mob'
   | 'water_bucket'
   | 'flint_steel'
+  | 'ignite_portal'
   | 'bow_shot'
   | 'bomb_throw'
   | 'glider_cloak'
@@ -230,7 +361,35 @@ export interface FurnaceState {
   smeltTime: number;
 }
 
-export type BiomeType = 'Plains' | 'Forest' | 'Desert' | 'Mountains' | 'Snowy Peaks' | 'River';
+export type InfernoBiomeType =
+  | 'Lava Fields'
+  | 'Ashen Wastes'
+  | 'Ember Forest'
+  | 'Obsidian Highlands'
+  | 'Sulfur Marshes'
+  | 'Crimson Caverns'
+  | 'Infernal Ocean'
+  | 'Frozen Inferno';
+
+export type BiomeType =
+  | 'Plains'
+  | 'Forest'
+  | 'Dense Forest'
+  | 'Desert'
+  | 'Snowy Plains'
+  | 'Snowy Mountains'
+  | 'Jungle'
+  | 'Swamp'
+  | 'Savanna'
+  | 'Taiga'
+  | 'Ocean'
+  | 'Deep Ocean'
+  | 'Beach'
+  | 'River'
+  | 'Mountains'
+  | 'Volcano'
+  | InfernoBiomeType
+  | 'Void Expanse';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
@@ -336,6 +495,8 @@ export interface GameSettings {
   touchMode: TouchMode;
   weatherMode: WeatherMode;
   showCoords: boolean;
+  cinematicEffects?: 'full' | 'balanced' | 'reduced';
+  cinematicVolume?: number; // 0 to 1
 }
 
 export interface CraftingIngredient {
@@ -416,6 +577,16 @@ export interface HudSnapshot {
   resolvedQuality?: GraphicsQuality;
   graphicsSummary?: string;
   loadedChunks: number;
+  dimension?: DimensionId;
+  portalProgress?: number;
+  cinematicActive?: boolean;
+  cinematicCanSkip?: boolean;
+  cinematicDest?: DimensionId | null;
+  cinematicProgress?: number;
+  gravityMode?: VoidGravityMode;
+  gravityLabel?: string;
+  unstableCountdown?: number;
+  voidOuterLockedWarn?: boolean;
   toastMessage: string | null;
 }
 
@@ -455,6 +626,11 @@ export interface WorldSaveData {
   chests?: Array<[string, InventorySlot[]]>;
   furnaces?: Array<[string, FurnaceState]>;
   stations?: Array<[string, StationState]>;
+  // Optional Stage 4 Inferno & Void Dimension persistence (existing saves remain untouched)
+  dimension?: DimensionId;
+  inferno?: DimensionSaveData;
+  void?: DimensionSaveData;
+  portals?: PortalLinkRecord[];
 }
 
 export interface WorldSummary {

@@ -94,13 +94,30 @@ export interface Creature {
   mesh: THREE.Group; // alias to rig.root for engine compatibility
 }
 
+export interface CreatureSaveSnapshot {
+  kind: MobSpeciesId;
+  x: number;
+  y: number;
+  z: number;
+  hp: number;
+  variant?: string;
+  markVariant?: string;
+  isBaby?: boolean;
+  tamed?: boolean;
+  angryTimer?: number;
+}
+
+type ProjectileEffect = 'none' | 'slowness' | 'poison' | 'firebolt' | 'fireball' | 'poison_spit';
+
 interface ArrowProjectile {
   mesh: THREE.Group;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
+  gravity: number;
+  hitRadius: number;
   damage: number;
   sourceName: string;
-  effect: 'none' | 'slowness' | 'poison';
+  effect: ProjectileEffect;
   age: number;
 }
 
@@ -116,7 +133,7 @@ export interface CreatureUpdateCallbacks {
   onAttackPlayer: (
     dmg: number,
     sourceName: string,
-    effect?: 'hunger' | 'poison' | 'slowness' | 'wither'
+    effect?: 'hunger' | 'poison' | 'slowness' | 'wither' | 'fire'
   ) => void;
   onCreatureSound: (voice: string) => void;
   onDropItem: (item: ItemId, count: number, pos: THREE.Vector3) => void;
@@ -167,7 +184,12 @@ export class CreatureManager {
 
   private sharedArrowShaftGeo = new THREE.BoxGeometry(0.05, 0.05, 0.62);
   private sharedArrowTipGeo = new THREE.BoxGeometry(0.08, 0.08, 0.14);
+  private sharedOrbGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+  private sharedFireballGeo = new THREE.BoxGeometry(0.56, 0.56, 0.56);
   private sharedFxGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+  private teleportCooldowns = new Map<number, number>();
+  private barterCooldowns = new Map<number, number>();
+  private structureSpawnTimer = 0;
 
   public setQuality(quality: GraphicsQuality) {
     this.quality = quality;
@@ -232,41 +254,61 @@ export class CreatureManager {
 
   public spawnInitial(world: VoxelWorld, playerPos: THREE.Vector3, isNight = false) {
     this.clear();
+    if (world.dimension === 'void') return;
     const biome = world.getBiomeAt(playerPos.x, playerPos.z);
     const cap = this.getQualityCap();
 
     // Guaranteed lively starter ecosystem matching the player's starting biome (no daytime surface spiders)
     const biomeStarters: Record<BiomeType, MobSpeciesId[]> = {
       Plains: ['cow', 'sheep', 'pig', 'chicken', 'horse', 'rabbit', 'cat', 'wolf'],
-      Forest: ['wolf', 'fox', 'panda', 'sheep', 'pig', 'chicken', 'cow', 'cat'],
-      Desert: ['rabbit', 'husk', 'cow', 'horse'],
-      Mountains: ['goat', 'goat', 'sheep', 'wolf', 'cow'],
-      'Snowy Peaks': ['polar_bear', 'fox', 'rabbit', 'goat', 'wolf', 'sheep'],
-      River: ['cow', 'chicken', 'sheep', 'drowned', 'pig', 'wolf'],
+      Forest: ['deer', 'wolf', 'fox', 'panda', 'sheep', 'pig', 'chicken', 'cat'],
+      'Dense Forest': ['deer', 'grizzly_bear', 'wolf', 'fox', 'pig', 'rabbit'],
+      Desert: ['camel', 'camel', 'rabbit', 'husk', 'wolf'],
+      'Snowy Plains': ['polar_bear', 'snow_owl', 'fox', 'rabbit', 'wolf'],
+      'Snowy Mountains': ['goat', 'goat', 'polar_bear', 'snow_owl', 'fox', 'wolf'],
+      Jungle: ['jungle_bird', 'jungle_bird', 'ocelot', 'panda', 'chicken', 'rabbit'],
+      Swamp: ['swamp_frog', 'swamp_frog', 'pig', 'cat', 'slime_medium'],
+      Savanna: ['zebra', 'zebra', 'horse', 'cow', 'sheep', 'chicken', 'rabbit'],
+      Taiga: ['deer', 'grizzly_bear', 'wolf', 'fox', 'snow_owl', 'sheep'],
+      Ocean: ['crab', 'drowned', 'jungle_bird'],
+      'Deep Ocean': ['drowned', 'crab'],
+      Beach: ['crab', 'crab', 'jungle_bird', 'chicken', 'cat'],
+      River: ['swamp_frog', 'cow', 'chicken', 'sheep', 'drowned', 'pig'],
+      Mountains: ['goat', 'goat', 'grizzly_bear', 'sheep', 'wolf', 'cow'],
+      Volcano: ['cinder_hound', 'magma_cube_medium', 'wolf'],
+      'Lava Fields': ['flarex', 'magma_cube_large', 'ashwalker', 'cinder_strider', 'ember_stalker'],
+      'Ashen Wastes': ['ghast', 'gravemaw', 'skeleton', 'ash_wraith'],
+      'Ember Forest': ['varkun', 'boarox', 'gravemaw', 'ember_stalker'],
+      'Obsidian Highlands': ['flarex', 'kratos', 'ash_wraith'],
+      'Sulfur Marshes': ['meglarox', 'gravemaw', 'sulfur_hopper'],
+      'Crimson Caverns': ['boarox', 'varkun', 'skeleton', 'crimson_crawler'],
+      'Infernal Ocean': ['ashwalker', 'ashwalker', 'abyssal_ray'],
+      'Frozen Inferno': ['kratos', 'skeleton', 'endermen', 'frostbound_warden'],
+      'Void Expanse': [],
     };
 
     const list = biomeStarters[biome] ?? biomeStarters.Plains;
     const count = Math.min(cap.passive, list.length);
     for (let i = 0; i < count; i++) {
       const species = list[i];
+      const profile = MOB_PROFILES[species];
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
       const dist = 10 + Math.random() * 14;
       const sx = playerPos.x + Math.cos(angle) * dist;
       const sz = playerPos.z + Math.sin(angle) * dist;
-      const sy = world.getSurfaceY(Math.floor(sx), Math.floor(sz));
-      if (sy > 2 && sy < CHUNK_HEIGHT - 3) {
-        const isPolarCub = species === 'polar_bear' && Math.random() < 0.35;
-        const c = this.spawnCreatureAt(species, sx, sy + 1.05, sz, { isBaby: isPolarCub });
-        // If spawning a Polar Bear adult, give it a companion Cub nearby!
-        if (species === 'polar_bear' && !isPolarCub && this.creatures.length < cap.total) {
-          this.spawnCreatureAt('polar_bear', sx + 1.8, sy + 1.05, sz + 1.4, { isBaby: true });
-        }
-        void c;
+      if (world.dimension === 'inferno' && !world.isChunkLoadedAt(sx, sz)) continue;
+      const spawnY = this.findSafeSpawnY(world, sx, sz, profile);
+      if (spawnY === null) continue;
+      const isPolarCub = species === 'polar_bear' && Math.random() < 0.35;
+      this.spawnCreatureAt(species, sx, spawnY, sz, { isBaby: isPolarCub, biome });
+      // If spawning a Polar Bear adult, give it a companion Cub nearby!
+      if (species === 'polar_bear' && !isPolarCub && this.creatures.length < cap.total) {
+        this.spawnCreatureAt('polar_bear', sx + 1.8, spawnY, sz + 1.4, { isBaby: true, biome });
       }
     }
 
-    // Only spawn an initial surface Spider if the world starts or loads during nighttime
-    if (canSpiderSpawnOnSurface(isNight) && this.creatures.length < cap.total) {
+    // Only spawn an initial surface Spider if in Overworld during nighttime
+    if (world.dimension !== 'inferno' && canSpiderSpawnOnSurface(isNight) && this.creatures.length < cap.total) {
       const spAngle = Math.random() * Math.PI * 2;
       const spX = playerPos.x + Math.cos(spAngle) * 20;
       const spZ = playerPos.z + Math.sin(spAngle) * 20;
@@ -275,6 +317,84 @@ export class CreatureManager {
         this.spawnCreatureAt('spider', spX, spY + 1.05, spZ, { biome });
       }
     }
+  }
+
+  public exportInfernoCreatures(): CreatureSaveSnapshot[] {
+    const out: CreatureSaveSnapshot[] = [];
+    for (const c of this.creatures) {
+      out.push({
+        kind: c.kind,
+        x: c.position.x,
+        y: c.position.y,
+        z: c.position.z,
+        hp: c.hp,
+        variant: c.variant,
+        markVariant: c.markVariant,
+        isBaby: c.isBaby,
+        tamed: c.tamed,
+        angryTimer: c.angryTimer > 0 ? Math.min(20, c.angryTimer) : 0,
+      });
+    }
+    return out;
+  }
+
+  public restoreInfernoCreatures(list: CreatureSaveSnapshot[] | undefined, world: VoxelWorld): number {
+    if (!list || list.length === 0) return 0;
+    let restored = 0;
+    for (const snap of list) {
+      if (!MOB_PROFILES[snap.kind]) continue;
+      if (!world.isChunkLoadedAt(snap.x, snap.z)) continue;
+      const c = this.spawnCreatureAt(snap.kind, snap.x, snap.y, snap.z, {
+        variant: snap.variant,
+        markVariant: snap.markVariant,
+        isBaby: snap.isBaby,
+        tamed: snap.tamed,
+      });
+      c.hp = Math.max(1, Math.min(c.maxHp, snap.hp || c.maxHp));
+      c.angryTimer = snap.angryTimer ?? 0;
+      restored++;
+    }
+    return restored;
+  }
+
+  private findSafeSpawnY(
+    world: VoxelWorld,
+    wx: number,
+    wz: number,
+    profile: MobProfile
+  ): number | null {
+    const ix = Math.floor(wx);
+    const iz = Math.floor(wz);
+    if (profile.lavaWalker) {
+      for (let y = CHUNK_HEIGHT - 6; y >= 4; y--) {
+        const b = world.getBlock(ix, y, iz);
+        if (b === BlockType.LAVA) {
+          const above = world.getBlock(ix, y + 1, iz);
+          if (!isBlockSolid(above)) return y + 1.02;
+          return null;
+        }
+        if (isBlockSolid(b)) {
+          const above = world.getBlock(ix, y + 1, iz);
+          const head = world.getBlock(ix, y + 2, iz);
+          if (!isBlockSolid(above) && !isBlockSolid(head)) return y + 1.04;
+          return null;
+        }
+      }
+      return null;
+    }
+    const sy = world.getSurfaceY(ix, iz);
+    if (sy <= 2 || sy >= CHUNK_HEIGHT - 4) return null;
+    if (profile.flies) {
+      const targetY = Math.min(CHUNK_HEIGHT - 6, sy + (profile.flyHeight ?? 4.5));
+      for (let y = Math.floor(targetY); y <= Math.floor(targetY) + 2; y++) {
+        if (isBlockSolid(world.getBlock(ix, y, iz))) return null;
+      }
+      return targetY;
+    }
+    const blockAtFeet = world.getBlock(ix, sy, iz);
+    if (isBlockSolid(blockAtFeet) || isBlockSolid(world.getBlock(ix, sy + 1, iz))) return null;
+    if (!profile.aquatic && isBlockLiquid(blockAtFeet)) return null;
+    return sy + 1.05;
   }
 
   public spawnCreatureAt(
@@ -454,30 +574,55 @@ export class CreatureManager {
     target: THREE.Vector3,
     damage: number,
     sourceName: string,
-    effect: 'none' | 'slowness' | 'poison'
+    effect: ProjectileEffect,
+    customSpeed?: number
   ) {
     const arrowGroup = new THREE.Group();
-    const shaftMat = new THREE.MeshStandardMaterial({ color: 0x8b5e34, roughness: 0.8 });
-    const tipColor =
-      effect === 'poison' ? 0x4ade80 : effect === 'slowness' ? 0x7dd3fc : 0xcbd5e1;
-    const tipMat = new THREE.MeshStandardMaterial({
-      color: tipColor,
-      emissive: effect !== 'none' ? tipColor : 0x000000,
-      emissiveIntensity: effect !== 'none' ? 0.45 : 0,
-      roughness: 0.4,
-    });
-    const shaft = new THREE.Mesh(this.sharedArrowShaftGeo, shaftMat);
-    const tip = new THREE.Mesh(this.sharedArrowTipGeo, tipMat);
-    tip.position.z = 0.34;
-    arrowGroup.add(shaft, tip);
+    let gravity = 13.5;
+    let hitRadius = 0.65;
+    let speed = customSpeed ?? 17.5;
+    let dyLead = 0.14;
+
+    if (effect === 'firebolt' || effect === 'fireball' || effect === 'poison_spit') {
+      const isFireball = effect === 'fireball';
+      const isPoison = effect === 'poison_spit';
+      const col = isPoison ? 0x84cc16 : isFireball ? 0xef4444 : 0xf97316;
+      const emissiveCol = isPoison ? 0xa3e635 : isFireball ? 0xf59e0b : 0xfef08a;
+      const mat = new THREE.MeshStandardMaterial({
+        color: col,
+        emissive: emissiveCol,
+        emissiveIntensity: 1.15,
+        roughness: 0.2,
+      });
+      const orb = new THREE.Mesh(isFireball ? this.sharedFireballGeo : this.sharedOrbGeo, mat);
+      arrowGroup.add(orb);
+      gravity = isPoison ? 6.5 : 0;
+      hitRadius = isFireball ? 1.15 : 0.8;
+      dyLead = isPoison ? 0.08 : 0;
+      speed = customSpeed ?? (isFireball ? 13.0 : isPoison ? 13.5 : 15.5);
+    } else {
+      const shaftMat = new THREE.MeshStandardMaterial({ color: 0x8b5e34, roughness: 0.8 });
+      const tipColor =
+        effect === 'poison' ? 0x4ade80 : effect === 'slowness' ? 0x7dd3fc : 0xcbd5e1;
+      const tipMat = new THREE.MeshStandardMaterial({
+        color: tipColor,
+        emissive: effect !== 'none' ? tipColor : 0x000000,
+        emissiveIntensity: effect !== 'none' ? 0.45 : 0,
+        roughness: 0.4,
+      });
+      const shaft = new THREE.Mesh(this.sharedArrowShaftGeo, shaftMat);
+      const tip = new THREE.Mesh(this.sharedArrowTipGeo, tipMat);
+      tip.position.z = 0.34;
+      arrowGroup.add(shaft, tip);
+    }
+
     arrowGroup.position.copy(origin);
     this.group.add(arrowGroup);
 
     const dx = target.x - origin.x;
     const dz = target.z - origin.z;
     const horiz = Math.max(0.5, Math.hypot(dx, dz));
-    const dy = target.y - origin.y + horiz * 0.14;
-    const speed = 17.5;
+    const dy = target.y - origin.y + horiz * dyLead;
     const vel = new THREE.Vector3(dx, dy, dz).normalize().multiplyScalar(speed);
     arrowGroup.lookAt(origin.x + vel.x, origin.y + vel.y, origin.z + vel.z);
 
@@ -485,6 +630,8 @@ export class CreatureManager {
       mesh: arrowGroup,
       pos: origin.clone(),
       vel,
+      gravity,
+      hitRadius,
       damage,
       sourceName,
       effect,
@@ -494,6 +641,9 @@ export class CreatureManager {
 
   public getInteractionHint(creature: Creature, heldItem: ItemId | null): string | null {
     const def = getItemDef(heldItem);
+    if (creature.profile.barterable && heldItem === 'gold_ingot') {
+      return `Give Gold Ingot to Barter (${creature.profile.displayName})`;
+    }
     if (creature.kind === 'sheep' && !creature.sheared && !creature.isBaby && def?.toolCategory === 'shears') {
       return 'Shear Wool';
     }
@@ -524,6 +674,50 @@ export class CreatureManager {
     callbacks: Pick<CreatureUpdateCallbacks, 'onCreatureSound' | 'onDropItem'>
   ): CreatureInteractResult {
     const def = getItemDef(heldItem);
+
+    // 0. Quick Gold Ingot Bartering with VARKUN
+    if (creature.profile.barterable && heldItem === 'gold_ingot') {
+      const cd = this.barterCooldowns.get(creature.id) ?? 0;
+      if (cd > 0) {
+        return { handled: true, consumedItem: false, toast: `${creature.name} is inspecting the last offer...` };
+      }
+      this.barterCooldowns.set(creature.id, 1.5);
+      creature.angryTimer = 0;
+      const roll = Math.random();
+      let lootItem: ItemId = 'ember_shard';
+      let lootCount = 2;
+      if (roll < 0.08) {
+        lootItem = 'crimson_crystal_shard';
+        lootCount = 1;
+      } else if (roll < 0.24) {
+        lootItem = 'inferno_quartz';
+        lootCount = 2 + Math.floor(Math.random() * 2);
+      } else if (roll < 0.42) {
+        lootItem = 'obsidian_shard';
+        lootCount = 1 + Math.floor(Math.random() * 2);
+      } else if (roll < 0.58) {
+        lootItem = 'magma_cream';
+        lootCount = 1 + Math.floor(Math.random() * 2);
+      } else if (roll < 0.74) {
+        lootItem = 'sulfur_dust';
+        lootCount = 2 + Math.floor(Math.random() * 3);
+      } else if (roll < 0.88) {
+        lootItem = 'rime_shard';
+        lootCount = 1 + Math.floor(Math.random() * 2);
+      } else {
+        lootItem = 'ember_shard';
+        lootCount = 2 + Math.floor(Math.random() * 2);
+      }
+      callbacks.onDropItem(lootItem, lootCount, creature.position.clone().add(new THREE.Vector3(0, 1.0, 0)));
+      this.spawnFxBurst(creature.position, 0xfbbf24, 8);
+      callbacks.onCreatureSound('tame');
+      const label = getItemDef(lootItem)?.name ?? lootItem;
+      return {
+        handled: true,
+        consumedItem: true,
+        toast: `${creature.name} traded ${lootCount}x ${label}!`,
+      };
+    }
 
     // 1. Shear Sheep
     if (creature.kind === 'sheep' && !creature.sheared && !creature.isBaby && def?.toolCategory === 'shears') {
@@ -729,6 +923,22 @@ export class CreatureManager {
           updateMobRigFace(other.rig, 'wolf', other.variant, 'angry');
         }
       }
+    } else if (creature.profile.socialGroup && fromPlayer) {
+      // VARKUN / GRAVEMAW social pack aggro!
+      creature.angryTimer = 28;
+      for (const other of this.creatures) {
+        if (
+          other.id !== creature.id &&
+          (other.kind === creature.kind ||
+            (creature.kind === 'varkun' && other.kind === 'kumbaron')) &&
+          other.position.distanceTo(creature.position) < 18
+        ) {
+          other.angryTimer = 26;
+        }
+      }
+    } else if (creature.kind === 'endermen' && fromPlayer) {
+      creature.angryTimer = 35;
+      updateMobRigFace(creature.rig, 'endermen', creature.variant, 'angry');
     } else if (
       creature.kind === 'polar_bear' ||
       (creature.kind === 'panda' && creature.variant === 'aggressive') ||
@@ -916,15 +1126,67 @@ export class CreatureManager {
     allowAutoStep: boolean,
     onDropItem?: (item: ItemId, count: number, pos: THREE.Vector3) => void
   ) {
+    const feetBlock = world.getBlock(
+      Math.floor(c.position.x),
+      Math.floor(c.position.y - 0.08),
+      Math.floor(c.position.z)
+    );
     const bodyBlock = world.getBlock(
       Math.floor(c.position.x),
       Math.floor(c.position.y + 0.35),
       Math.floor(c.position.z)
     );
     const inWater = isBlockLiquid(bodyBlock);
+    const onLavaSurface =
+      c.profile.lavaWalker && (feetBlock === BlockType.LAVA || bodyBlock === BlockType.LAVA);
 
-    // Gravity / Swimming / Slow-fall (Chicken & Cat)
-    if (inWater) {
+    // Flying creatures (FLAREX, GHAST, DRACULA): hover smoothly with zero gravity drop
+    if (c.profile.flies) {
+      const nextX = c.position.x + c.velocity.x * dt;
+      const nextZ = c.position.z + c.velocity.z * dt;
+      const blockedX = isBlockSolid(
+        world.getBlock(
+          Math.floor(nextX + Math.sign(c.velocity.x) * c.radius),
+          Math.floor(c.position.y + c.height * 0.4),
+          Math.floor(c.position.z)
+        )
+      );
+      const blockedZ = isBlockSolid(
+        world.getBlock(
+          Math.floor(c.position.x),
+          Math.floor(c.position.y + c.height * 0.4),
+          Math.floor(nextZ + Math.sign(c.velocity.z) * c.radius)
+        )
+      );
+      if (!blockedX) c.position.x = nextX;
+      else {
+        c.velocity.x = 0;
+        c.moveAngle += 1.5;
+      }
+      if (!blockedZ) c.position.z = nextZ;
+      else {
+        c.velocity.z = 0;
+        c.moveAngle -= 1.5;
+      }
+      const nextY = THREE.MathUtils.clamp(c.position.y + c.velocity.y * dt, 4, CHUNK_HEIGHT - 5);
+      if (!isBlockSolid(world.getBlock(Math.floor(c.position.x), Math.floor(nextY), Math.floor(c.position.z)))) {
+        c.position.y = nextY;
+      } else {
+        c.velocity.y = 1.6;
+      }
+      c.onGround = false;
+      c.rig.root.position.copy(c.position);
+      c.rig.root.rotation.y = c.yaw;
+      return;
+    }
+
+    // Gravity / Swimming / Lava-Walking / Slow-fall
+    if (onLavaSurface) {
+      const lavaY = bodyBlock === BlockType.LAVA ? Math.floor(c.position.y + 0.35) : Math.floor(c.position.y - 0.08);
+      c.position.y = THREE.MathUtils.lerp(c.position.y, lavaY + 1.001, Math.min(1, dt * 10));
+      c.velocity.y = 0;
+      c.onGround = true;
+    } else if (inWater) {
       if (c.profile.aquatic) {
         c.velocity.y = THREE.MathUtils.lerp(c.velocity.y, 0.2, Math.min(1, dt * 5));
       } else {
@@ -1044,9 +1306,21 @@ export class CreatureManager {
     heldItem: ItemId | null,
     playerCrouching: boolean,
     callbacks: CreatureUpdateCallbacks,
-    gameMode: GameMode = 'survival'
+    gameMode: GameMode = 'survival',
+    playerWearsGold = false,
+    playerLookDir?: THREE.Vector3
   ) {
     const canTargetPlayer = shouldMobTargetPlayer(gameMode);
+
+    // Tick down transient per-mob cooldowns
+    for (const [id, t] of this.teleportCooldowns.entries()) {
+      if (t - dt <= 0) this.teleportCooldowns.delete(id);
+      else this.teleportCooldowns.set(id, t - dt);
+    }
+    for (const [id, t] of this.barterCooldowns.entries()) {
+      if (t - dt <= 0) this.barterCooldowns.delete(id);
+      else this.barterCooldowns.set(id, t - dt);
+    }
 
     // 1. Update FX particles (hearts / smoke)
     for (let i = this.fxParticles.length - 1; i >= 0; i--) {
@@ -1064,32 +1338,41 @@ export class CreatureManager {
       p.mesh.scale.setScalar(Math.max(0.05, s));
     }
 
-    // 2. Update flying Skeleton/Stray/Bogged Arrows
+    // 2. Update flying Arrows, Firebolts, Fireballs & Poison Spores
     for (let i = this.arrows.length - 1; i >= 0; i--) {
       const a = this.arrows[i];
       a.age += dt;
-      a.vel.y -= 13.5 * dt;
+      if (a.gravity > 0) a.vel.y -= a.gravity * dt;
       a.pos.addScaledVector(a.vel, dt);
       a.mesh.position.copy(a.pos);
       a.mesh.lookAt(a.pos.x + a.vel.x, a.pos.y + a.vel.y, a.pos.z + a.vel.z);
 
       const hitPlayer =
         canTargetPlayer &&
-        Math.hypot(a.pos.x - playerPos.x, a.pos.z - playerPos.z) < 0.65 &&
-        a.pos.y >= playerPos.y &&
-        a.pos.y <= playerPos.y + 1.8;
+        Math.hypot(a.pos.x - playerPos.x, a.pos.z - playerPos.z) < a.hitRadius &&
+        a.pos.y >= playerPos.y - 0.1 &&
+        a.pos.y <= playerPos.y + 1.85;
       const hitBlock = isBlockSolid(
         world.getBlock(Math.floor(a.pos.x), Math.floor(a.pos.y), Math.floor(a.pos.z))
       );
 
       if (hitPlayer) {
-        callbacks.onAttackPlayer(
-          a.damage,
-          a.sourceName,
-          a.effect === 'none' ? undefined : a.effect
-        );
+        const eff =
+          a.effect === 'firebolt' || a.effect === 'fireball'
+            ? 'fire'
+            : a.effect === 'poison_spit'
+              ? 'poison'
+              : a.effect === 'none'
+                ? undefined
+                : a.effect;
+        callbacks.onAttackPlayer(a.damage, a.sourceName, eff);
       }
-      if (hitPlayer || hitBlock || a.age > 3.6) {
+      if (hitPlayer || hitBlock || a.age > 3.8) {
+        if (a.effect === 'fireball' || a.effect === 'firebolt') {
+          this.spawnFxBurst(a.pos, 0xf97316, a.effect === 'fireball' ? 8 : 4);
+        } else if (a.effect === 'poison_spit') {
+          this.spawnFxBurst(a.pos, 0x84cc16, 5);
+        }
         this.group.remove(a.mesh);
         a.mesh.traverse((o) => {
           if ((o as THREE.Mesh).isMesh) {
@@ -1100,11 +1383,18 @@ export class CreatureManager {
       }
     }
 
-    // 3. Throttled adaptive biome spawning
+    // 3. Throttled adaptive biome & Inferno structure spawning
     this.spawnCheckTimer += dt;
     if (this.spawnCheckTimer >= 2.8) {
       this.spawnCheckTimer = 0;
       this.maintainAdaptiveSpawns(world, playerPos, isNight);
+    }
+    if (world.dimension === 'inferno') {
+      this.structureSpawnTimer += dt;
+      if (this.structureSpawnTimer >= 5.5) {
+        this.structureSpawnTimer = 0;
+        this.maintainInfernoStructureSpawns(world, playerPos);
+      }
     }
 
     // 4. Update every creature
@@ -1139,14 +1429,35 @@ export class CreatureManager {
         }
       }
 
-      // Despawn far untamed creatures to keep Android framerate silky smooth
+      // Despawn far untamed creatures to keep Android framerate silky smooth (keep rare DRACULA longer)
       _toPlayer.subVectors(playerPos, c.position);
       const distSq = _toPlayer.x * _toPlayer.x + _toPlayer.z * _toPlayer.z;
-      if (distSq > 58 * 58 && !c.tamed && c.mountId === null && c.riderId === null) {
+      const maxDespawnDist = c.profile.bossRare ? 96 : 58;
+      if (distSq > maxDespawnDist * maxDespawnDist && !c.tamed && c.mountId === null && c.riderId === null) {
         this.removeCreature(c);
         continue;
       }
       const dist = Math.sqrt(distSq);
+
+      // Endermen gaze-provocation check
+      if (
+        canTargetPlayer &&
+        c.profile.stareAggro &&
+        c.angryTimer <= 0 &&
+        dist < 22 &&
+        playerLookDir
+      ) {
+        const vx = c.position.x - playerPos.x;
+        const vy = c.position.y + c.height * 0.85 - (playerPos.y + 1.55);
+        const vz = c.position.z - playerPos.z;
+        const len = Math.max(0.01, Math.hypot(vx, vy, vz));
+        const dot = (vx * playerLookDir.x + vy * playerLookDir.y + vz * playerLookDir.z) / len;
+        if (dot > 0.965) {
+          c.angryTimer = 35;
+          updateMobRigFace(c.rig, 'endermen', c.variant, 'angry');
+          callbacks.onCreatureSound('endermen');
+        }
+      }
 
       // Daytime provoked Spiders & Cave Spiders calm down once the player escapes beyond aggro range
       if (
@@ -1369,13 +1680,28 @@ export class CreatureManager {
           }
         }
       }
-      // C. Hostile & Provoked Neutral Combat (Zombies, Skeletons, Spiders, Slimes, Magma Cubes, Polar Bears, Wolves, Aggressive Pandas)
-      else if (canTargetPlayer && this.shouldAttackPlayer(c, dist, isNight, playerPos, gameMode)) {
+      // C. Hostile & Provoked Neutral Combat
+      else if (
+        canTargetPlayer &&
+        this.shouldAttackPlayer(c, dist, isNight, playerPos, gameMode, playerWearsGold)
+      ) {
         const inv = 1 / Math.max(0.01, dist);
         c.yaw = Math.atan2(_toPlayer.x, _toPlayer.z);
 
+        // Flying creature vertical steering (FLAREX, GHAST, DRACULA)
+        if (c.profile.flies) {
+          const groundY = world.getSurfaceY(Math.floor(c.position.x), Math.floor(c.position.z));
+          const targetFlyY = Math.max(
+            groundY + (c.profile.flyHeight ?? 4.5),
+            playerPos.y + (c.kind === 'dracula' ? 7.5 : c.kind === 'ghast' ? 6.0 : 2.6)
+          );
+          c.velocity.y = THREE.MathUtils.clamp((targetFlyY - c.position.y) * 1.4, -3.5, 3.5);
+          if (c.kind === 'ghast') {
+            updateMobRigFace(c.rig, 'ghast', c.variant, 'angry');
+          }
+        }
+
         if (c.profile.rangedAttack) {
-          // Skeleton / Stray / Bogged ranged strafing & physical arrows!
           const pref = c.profile.rangedAttack.preferredDist;
           if (dist > pref + 2) {
             desiredVX = _toPlayer.x * inv * c.profile.chaseSpeed;
@@ -1384,27 +1710,33 @@ export class CreatureManager {
             desiredVX = -_toPlayer.x * inv * c.profile.walkSpeed;
             desiredVZ = -_toPlayer.z * inv * c.profile.walkSpeed;
           } else {
-            // Strafe laterally while aiming bow
             const strafeSign = (c.id % 2 === 0 ? 1 : -1) * Math.sin(c.animTime * 0.7);
             desiredVX = -_toPlayer.z * inv * c.profile.walkSpeed * 0.85 * strafeSign;
             desiredVZ = _toPlayer.x * inv * c.profile.walkSpeed * 0.85 * strafeSign;
           }
-          c.action = 'bow_draw';
+          c.action = c.profile.flies ? 'fly' : c.kind === 'skeleton' ? 'bow_draw' : 'run';
           if (dist <= c.profile.attackRange && c.rangedCooldown <= 0) {
             c.rangedCooldown = c.profile.rangedAttack.cooldown;
-            const origin = c.position.clone().add(new THREE.Vector3(0, 1.45, 0));
-            const target = playerPos.clone().add(new THREE.Vector3(0, 1.1, 0));
+            const origin = c.position.clone().add(new THREE.Vector3(0, c.height * 0.72, 0));
+            const target = playerPos.clone().add(new THREE.Vector3(0, 1.15, 0));
             this.spawnArrow(
               origin,
               target,
               c.profile.attackDamage,
               c.name,
-              c.profile.rangedAttack.arrowEffect
+              c.profile.rangedAttack.arrowEffect,
+              c.profile.rangedAttack.projectileSpeed
             );
-            callbacks.onCreatureSound('skeleton');
+            callbacks.onCreatureSound(c.profile.soundVoice);
+          }
+          // Close-range bite for MEGLAROX
+          if (c.kind === 'meglarox' && dist < 2.1 && Math.abs(playerPos.y - c.position.y) < 2.2 && c.attackCooldown <= 0) {
+            c.attackCooldown = 1.1;
+            callbacks.onAttackPlayer(c.profile.attackDamage, c.name, 'poison');
+            callbacks.onCreatureSound('meglarox');
           }
         } else if (c.profile.hops) {
-          // Slime & Magma Cube rhythmic hopping pursuit!
+          // Slime & MAGMA rhythmic hopping pursuit!
           c.hopTimer -= dt;
           if (c.hopTimer <= 0 && c.onGround) {
             c.hopTimer = c.profile.hopInterval ?? 0.9;
@@ -1421,8 +1753,29 @@ export class CreatureManager {
             c.attackCooldown = 0.95;
             callbacks.onAttackPlayer(c.profile.attackDamage, c.name);
           }
+        } else if (c.profile.charges && dist < 11.5 && dist > 3.2 && c.ramTimer <= 0) {
+          // BOAROX territorial charging lunge!
+          desiredVX = _toPlayer.x * inv * c.profile.chaseSpeed * 1.42;
+          desiredVZ = _toPlayer.z * inv * c.profile.chaseSpeed * 1.42;
+          c.action = 'ram';
+          if (dist < 3.6 && c.attackCooldown <= 0) {
+            c.ramTimer = 4.2;
+            c.attackCooldown = 1.1;
+            callbacks.onAttackPlayer(c.profile.attackDamage + 2, c.name);
+            callbacks.onCreatureSound('boarox');
+          }
         } else {
-          // Melee pursuit (Zombies, Husk, Drowned, Wither Skeleton, Spiders, Angry Wolf/Polar Bear/Panda)
+          // Endermen tactical short-range blink!
+          if (
+            c.profile.teleports &&
+            dist > 4.2 &&
+            dist < 24 &&
+            (this.teleportCooldowns.get(c.id) ?? 0) <= 0
+          ) {
+            this.tryTeleportCreature(c, playerPos, world);
+            callbacks.onCreatureSound('endermen');
+          }
+          if (c.ramTimer > 0) c.ramTimer -= dt;
           desiredVX = _toPlayer.x * inv * c.profile.chaseSpeed;
           desiredVZ = _toPlayer.z * inv * c.profile.chaseSpeed;
           c.action = c.isClimbing ? 'climb' : c.kind === 'polar_bear' && dist < 3.2 ? 'rear_up' : 'run';
@@ -1434,8 +1787,8 @@ export class CreatureManager {
             c.action = 'pounce';
           }
 
-          if (dist < c.profile.attackRange && Math.abs(playerPos.y - c.position.y) < 2.2 && c.attackCooldown <= 0) {
-            c.attackCooldown = 1.05;
+          if (dist < c.profile.attackRange && Math.abs(playerPos.y - c.position.y) < 2.4 && c.attackCooldown <= 0) {
+            c.attackCooldown = c.kind === 'kumbaron' ? 0.9 : 1.05;
             callbacks.onAttackPlayer(c.profile.attackDamage, c.name, c.profile.attackEffect);
             callbacks.onCreatureSound(c.profile.soundVoice);
           }
@@ -1570,7 +1923,7 @@ export class CreatureManager {
           c.action = 'walk';
         }
 
-        // 7. Natural Idle, Grazing, Hopping, or Wandering
+        // 7. Natural Idle, Grazing, Hopping, Flying, or Wandering
         if (c.action === 'idle') {
           c.aiTimer -= dt;
           if (c.aiTimer <= 0) {
@@ -1580,7 +1933,16 @@ export class CreatureManager {
               c.grazeTimer = 2.2;
             }
           }
-          if (c.grazeTimer > 0) {
+          if (c.profile.flies) {
+            const groundY = world.getSurfaceY(Math.floor(c.position.x), Math.floor(c.position.z));
+            const targetFlyY = groundY + (c.profile.flyHeight ?? 4.5) + Math.sin(c.animTime * 1.4) * 1.2;
+            c.velocity.y = THREE.MathUtils.clamp((targetFlyY - c.position.y) * 0.9, -2.0, 2.0);
+            desiredVX = Math.sin(c.moveAngle) * c.profile.walkSpeed;
+            desiredVZ = Math.cos(c.moveAngle) * c.profile.walkSpeed;
+            c.yaw = c.moveAngle;
+            c.action = 'fly';
+            if (c.kind === 'ghast') updateMobRigFace(c.rig, 'ghast', c.variant, 'normal');
+          } else if (c.grazeTimer > 0) {
             c.grazeTimer -= dt;
             c.action = 'graze';
           } else if (c.profile.hops) {
@@ -1632,14 +1994,41 @@ export class CreatureManager {
     }
   }
 
+  private tryTeleportCreature(c: Creature, playerPos: THREE.Vector3, world: VoxelWorld) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 3.2 + Math.random() * 3.8;
+      const tx = playerPos.x + Math.cos(ang) * dist;
+      const tz = playerPos.z + Math.sin(ang) * dist;
+      if (!world.isChunkLoadedAt(tx, tz)) continue;
+      const ty = this.findSafeSpawnY(world, tx, tz, c.profile);
+      if (ty !== null) {
+        this.spawnFxBurst(c.position, 0xc084fc, 6);
+        c.position.set(tx, ty, tz);
+        c.rig.root.position.copy(c.position);
+        this.spawnFxBurst(c.position, 0xe879f9, 6);
+        this.teleportCooldowns.set(c.id, 3.8 + Math.random() * 2.4);
+        return;
+      }
+    }
+    this.teleportCooldowns.set(c.id, 2.2);
+  }
+
   private shouldAttackPlayer(
     c: Creature,
     dist: number,
     isNight: boolean,
     playerPos: THREE.Vector3,
-    gameMode: GameMode = 'survival'
+    gameMode: GameMode = 'survival',
+    playerWearsGold = false
   ): boolean {
     if (c.tamed || dist > c.profile.detectRange) return false;
+
+    // VARKUN: neutral when player wears gold armor (unless provoked!)
+    if (c.profile.goldNeutral) {
+      if (c.angryTimer > 0) return true;
+      return !playerWearsGold && dist < 13.5;
+    }
 
     // Spiders & Cave Spiders: hostile during world nighttime, neutral during daytime unless provoked
     if (isSpiderSpecies(c.kind)) {
@@ -1667,8 +2056,7 @@ export class CreatureManager {
     if (c.angryTimer > 0) return true;
     if (!c.hostile) return false;
 
-    // Husks, Drowned, Wither Skeletons, Slimes, Magma Cubes remain hostile as designed;
-    // Standard Zombies & Skeletons attack primarily at night or when provoked/close!
+    // Standard Zombies attack primarily at night or when provoked/close
     if (c.kind === 'undead_zombie' || c.kind === 'baby_zombie' || c.kind === 'zombie_villager') {
       return isNight || dist < 7.5 || c.hp < c.maxHp;
     }
@@ -1688,6 +2076,7 @@ export class CreatureManager {
   }
 
   private maintainAdaptiveSpawns(world: VoxelWorld, playerPos: THREE.Vector3, isNight: boolean) {
+    if (world.dimension === 'void') return;
     const cap = this.getQualityCap();
     if (this.creatures.length >= cap.total) return;
 
@@ -1703,8 +2092,8 @@ export class CreatureManager {
     const wantPassive = !wantHostile && passiveCount < cap.passive;
     if (!wantHostile && !wantPassive) return;
 
-    // Underground caves & sufficiently dark enclosed spaces may spawn Spiders at any time (day or night)
-    if (wantHostile && (!isNight ? Math.random() < 0.55 : Math.random() < 0.2)) {
+    // Underground caves in Overworld may spawn Spiders at any time (day or night)
+    if (world.dimension !== 'inferno' && wantHostile && (!isNight ? Math.random() < 0.55 : Math.random() < 0.2)) {
       const cavePos = findDarkCaveSpiderSpawnPos(world, playerPos, world.getTorchPositions(), {
         maxY: CHUNK_HEIGHT,
       });
@@ -1720,6 +2109,7 @@ export class CreatureManager {
     const dist = 18 + Math.random() * 18;
     const sx = playerPos.x + Math.cos(angle) * dist;
     const sz = playerPos.z + Math.sin(angle) * dist;
+    if (world.dimension === 'inferno' && !world.isChunkLoadedAt(sx, sz)) return;
     const biome = world.getBiomeAt(sx, sz);
 
     // Occasional Add-on custom creature spawn matching biome & hostility slot
@@ -1764,8 +2154,10 @@ export class CreatureManager {
       }
     }
 
+    const activeBossCount = this.creatures.filter((c) => c.profile.bossRare).length;
     const candidates = Object.values(MOB_PROFILES).filter((p) => {
       if (!p.naturalSpawn || p.spawnWeight <= 0) return false;
+      if (p.bossRare && activeBossCount >= 1) return false;
       const isHostile = p.disposition === 'hostile';
       if (wantHostile && !isHostile) return false;
       if (wantPassive && isHostile) return false;
@@ -1779,8 +2171,8 @@ export class CreatureManager {
     });
 
     if (candidates.length === 0) {
-      // During daytime in biomes with no daytime surface hostiles, still check dark caves as fallback
-      if (wantHostile && !isNight) {
+      // During daytime in Overworld biomes with no daytime surface hostiles, still check dark caves as fallback
+      if (world.dimension !== 'inferno' && wantHostile && !isNight) {
         const cavePos = findDarkCaveSpiderSpawnPos(world, playerPos, world.getTorchPositions(), {
           maxY: CHUNK_HEIGHT,
         });
@@ -1805,21 +2197,77 @@ export class CreatureManager {
       }
     }
 
-    const sy = world.getSurfaceY(Math.floor(sx), Math.floor(sz));
-    if (sy <= 2 || sy >= CHUNK_HEIGHT - 3) return;
-    const blockAt = world.getBlock(Math.floor(sx), sy, Math.floor(sz));
-    if (chosen.aquatic && !isBlockLiquid(blockAt) && biome !== 'River') return;
-    if (!chosen.aquatic && isBlockLiquid(blockAt)) return;
+    const spawnY = this.findSafeSpawnY(world, sx, sz, chosen);
+    if (spawnY === null) return;
 
     // Prevent duplicate/clustered spider spawns when transitioning to night
     if (
       (isSpiderSpecies(chosen.id) || chosen.id === 'spider_jockey') &&
-      this.hasNearbySpider(sx, sy + 1.08, sz, MIN_SPIDER_SPAWN_SPACING)
+      this.hasNearbySpider(sx, spawnY, sz, MIN_SPIDER_SPAWN_SPACING)
     ) {
       return;
     }
 
-    this.spawnCreatureAt(chosen.id, sx, sy + 1.08, sz, { biome });
+    this.spawnCreatureAt(chosen.id, sx, spawnY, sz, { biome });
+  }
+
+  private maintainInfernoStructureSpawns(world: VoxelWorld, playerPos: THREE.Vector3) {
+    if (world.dimension !== 'inferno') return;
+    const cap = this.getQualityCap();
+    if (this.creatures.length >= cap.total) return;
+
+    const sites = world.getInfernoStructuresNear(playerPos.x, playerPos.z, 54);
+    for (const site of sites) {
+      if (this.creatures.length >= cap.total) break;
+      if (!world.isChunkLoadedAt(site.anchorX, site.anchorZ)) continue;
+      let roster: MobSpeciesId[] = [];
+      let localCap = 3;
+      switch (site.kind) {
+        case 'infernal_fortress':
+          roster = ['flarex', 'kratos', 'skeleton'];
+          localCap = 3;
+          break;
+        case 'bastion_ruin':
+          roster = ['varkun', 'kumbaron'];
+          localCap = 3;
+          break;
+        case 'fungal_den':
+          roster = ['boarox'];
+          localCap = 2;
+          break;
+        case 'abandoned_settlement':
+          roster = ['gravemaw'];
+          localCap = 3;
+          break;
+        case 'deep_volcanic_lair':
+          roster = ['dracula'];
+          localCap = 1;
+          break;
+        case 'lava_pier':
+          roster = ['ashwalker'];
+          localCap = 2;
+          break;
+      }
+      const nearby = this.creatures.filter(
+        (c) =>
+          roster.includes(c.kind) &&
+          Math.hypot(c.position.x - site.anchorX, c.position.z - site.anchorZ) < 18
+      ).length;
+      if (nearby >= localCap) continue;
+      if (site.kind === 'deep_volcanic_lair' && this.creatures.some((c) => c.kind === 'dracula')) {
+        continue;
+      }
+      const picked = roster[Math.floor(Math.random() * roster.length)];
+      const ox = (Math.random() - 0.5) * 10;
+      const oz = (Math.random() - 0.5) * 10;
+      const sx = site.anchorX + ox;
+      const sz = site.anchorZ + oz;
+      if (!world.isChunkLoadedAt(sx, sz)) continue;
+      const sy = this.findSafeSpawnY(world, sx, sz, MOB_PROFILES[picked]);
+      if (sy !== null) {
+        this.spawnCreatureAt(picked, sx, sy, sz, { biome: world.getBiomeAt(sx, sz) });
+      }
+    }
   }
 
   public clear() {
@@ -1851,6 +2299,8 @@ export class CreatureManager {
     this.clear();
     this.sharedArrowShaftGeo.dispose();
     this.sharedArrowTipGeo.dispose();
+    this.sharedOrbGeo.dispose();
+    this.sharedFireballGeo.dispose();
     this.sharedFxGeo.dispose();
   }
 }

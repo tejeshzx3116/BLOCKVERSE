@@ -15,6 +15,7 @@ import {
   FoleyBankPcm,
   StereoPcm,
 } from './audioBuffers';
+import { BIOME_DEFS } from './biomes';
 import { BiomeType } from './types';
 
 type AudioMood = 'day' | 'night' | 'cave';
@@ -436,19 +437,34 @@ export class SoundEngine {
       }
 
       if (this.mood === 'day' && !this.isRaining && nowMs >= this.nextBirdMs) {
+        const amb = BIOME_DEFS[this.biome]?.ambience ?? 'plains';
         const isWooded =
-          this.biome === 'Forest' || this.biome === 'Plains' || this.biome === 'River' || !this.biome;
-        const gap = this.biome === 'Forest' ? 4200 : isWooded ? 6200 : 12000;
+          amb === 'forest' ||
+          amb === 'dense_forest' ||
+          amb === 'jungle' ||
+          amb === 'plains' ||
+          amb === 'river' ||
+          amb === 'swamp' ||
+          amb === 'savanna';
+        const gap =
+          amb === 'jungle' || amb === 'dense_forest'
+            ? 3200
+            : amb === 'forest'
+              ? 4200
+              : isWooded
+                ? 6200
+                : 12000;
         this.nextBirdMs = nowMs + gap + Math.random() * 6800;
-        if (this.biome !== 'Desert' && this.biome !== 'Snowy Peaks') {
+        if (amb !== 'desert' && amb !== 'snow' && amb !== 'volcano' && amb !== 'ocean') {
           this.playSongbird();
         }
       } else if (this.mood === 'night' && !this.isRaining && nowMs >= this.nextCricketMs) {
+        const amb = BIOME_DEFS[this.biome]?.ambience ?? 'plains';
         this.nextCricketMs = nowMs + 5200 + Math.random() * 6500;
-        if (this.biome !== 'Snowy Peaks') {
-          this.playNightCrickets();
-        } else {
+        if (amb === 'snow' || amb === 'taiga' || amb === 'alpine') {
           this.playDistantOwl();
+        } else if (amb !== 'volcano' && amb !== 'ocean') {
+          this.playNightCrickets();
         }
       } else if (this.mood === 'cave' && nowMs >= this.nextCaveDripMs) {
         this.nextCaveDripMs = nowMs + 2800 + Math.random() * 4800;
@@ -547,49 +563,82 @@ export class SoundEngine {
     const isCave = nextMood === 'cave';
     const b = this.biome;
 
+    const amb = BIOME_DEFS[b]?.ambience ?? 'plains';
+
     // Gentle outdoor wind + biome-specific ambient layers
     const windLevel = isCave
       ? 0.04
-      : b === 'Mountains'
+      : amb === 'alpine'
         ? 0.34
-        : b === 'Desert'
-          ? 0.14
-          : b === 'Snowy Peaks'
-            ? 0.18
-            : b === 'Forest'
-              ? 0.14
-              : 0.2;
+        : amb === 'volcano'
+          ? 0.3
+          : amb === 'ocean' || amb === 'beach'
+            ? 0.24
+            : amb === 'desert' || amb === 'savanna'
+              ? 0.16
+              : amb === 'snow' || amb === 'taiga'
+                ? 0.2
+                : amb === 'forest' || amb === 'dense_forest' || amb === 'jungle'
+                  ? 0.14
+                  : 0.2;
     this.windBus.gain.setTargetAtTime(
       windLevel * (isRaining ? 1.35 : 1.0) * (0.2 + 0.8 * exp),
       now,
       xfade
     );
-    this.forestBus?.gain.setTargetAtTime(
-      !isCave && b === 'Forest' ? 0.24 * exp : !isCave && b === 'Plains' ? 0.06 * exp : 0,
+    const forestTarget =
+      !isCave && (amb === 'forest' || amb === 'dense_forest' || amb === 'jungle')
+        ? 0.26 * exp
+        : !isCave && (amb === 'plains' || amb === 'swamp' || amb === 'taiga')
+          ? 0.09 * exp
+          : 0;
+    this.forestBus?.gain.setTargetAtTime(forestTarget, now, xfade);
+    this.desertBus?.gain.setTargetAtTime(
+      !isCave && (amb === 'desert' || amb === 'savanna' || amb === 'volcano') ? 0.26 * exp : 0,
       now,
       xfade
     );
-    this.desertBus?.gain.setTargetAtTime(!isCave && b === 'Desert' ? 0.28 * exp : 0, now, xfade);
     this.snowBus?.gain.setTargetAtTime(
-      !isCave && b === 'Snowy Peaks' ? 0.28 * exp : !isCave && b === 'Mountains' ? 0.1 * exp : 0,
+      !isCave && amb === 'snow'
+        ? 0.28 * exp
+        : !isCave && (amb === 'alpine' || amb === 'taiga')
+          ? 0.12 * exp
+          : 0,
       now,
       xfade
     );
 
-    // Rain dampens smoothly when walking under solid roofs or deep inside caves
-    this.rainBus?.gain.setTargetAtTime(isRaining ? (isCave ? 0.06 : 0.44 * (0.28 + 0.72 * exp)) : 0, now, 0.55);
+    // Rain dampens smoothly when walking under solid roofs or deep inside caves (desert/volcano suppress rain roar)
+    const isDryBiome = amb === 'desert' || amb === 'volcano';
+    this.rainBus?.gain.setTargetAtTime(
+      isRaining && !isDryBiome ? (isCave ? 0.06 : 0.44 * (0.28 + 0.72 * exp)) : 0,
+      now,
+      0.55
+    );
 
     // Natural water ambience: river / ocean / waterfall
     this.riverBus?.gain.setTargetAtTime(
-      this.waterKind === 'river' ? 0.3 : !isCave && b === 'River' ? 0.18 * exp : 0,
+      this.waterKind === 'river'
+        ? 0.3
+        : !isCave && (amb === 'river' || amb === 'swamp')
+          ? 0.18 * exp
+          : 0,
       now,
       0.65
     );
-    this.oceanBus?.gain.setTargetAtTime(this.waterKind === 'ocean' ? 0.36 : 0, now, 0.75);
+    this.oceanBus?.gain.setTargetAtTime(
+      this.waterKind === 'ocean' || (!isCave && (amb === 'ocean' || amb === 'beach')) ? 0.34 : 0,
+      now,
+      0.75
+    );
     this.waterfallBus?.gain.setTargetAtTime(this.waterKind === 'waterfall' ? 0.34 : 0, now, 0.55);
 
     // Deep cavernous stillness underground
-    this.caveBus?.gain.setTargetAtTime(isCave ? 0.34 : (1 - exp) * 0.16, now, 0.85);
+    this.caveBus?.gain.setTargetAtTime(
+      isCave ? 0.34 : amb === 'volcano' ? 0.2 : (1 - exp) * 0.16,
+      now,
+      0.85
+    );
     this.underwaterBus?.gain.setTargetAtTime(0, now, 0.25);
   }
 
@@ -1086,6 +1135,237 @@ export class SoundEngine {
     this.playBuffer(this.foley.get('levelUp'), { gain: 0.54, reverbSend: 0.28 });
   }
 
+  public playPortalIgnite() {
+    if (!this.canPlay('portal_ignite', 300)) return;
+    this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.58, rate: 0.78, reverbSend: 0.34 });
+    this.playFormantVoice(110, 340, 0.58, 920, 0.16, 2.2);
+    window.setTimeout(() => {
+      this.playBuffer(this.foley.get('enchant'), { gain: 0.48, rate: 0.82, reverbSend: 0.42 });
+    }, 90);
+  }
+
+  public playPortalWarp() {
+    if (!this.canPlay('portal_warp', 600)) return;
+    this.playFormantVoice(92, 420, 0.95, 1100, 0.18, 2.6);
+    this.playBuffer(this.foley.get('enchant'), { gain: 0.52, rate: 0.68, reverbSend: 0.45 });
+  }
+
+  public playPortalHum() {
+    if (!this.canPlay('portal_hum', 1400)) return;
+    this.playFormantVoice(76, 98, 0.75, 290, 0.055, 2.4);
+  }
+
+  private cinematicVolume = 0.85;
+
+  public setCinematicVolume(vol: number) {
+    this.cinematicVolume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.85));
+  }
+
+  private getCinematicGainScale(): number {
+    if (!this.ctx || !this.sfxGain || this.muted) return 0;
+    return this.cinematicVolume * 0.9;
+  }
+
+  public playCinematicBuildup(toDim: 'overworld' | 'inferno' | 'void') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const t0 = this.ctx.currentTime;
+    const base = toDim === 'inferno' ? 62 : 78;
+    const oscA = this.ctx.createOscillator();
+    const oscB = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    oscA.type = 'sawtooth';
+    oscB.type = 'triangle';
+    oscA.frequency.setValueAtTime(base, t0);
+    oscA.frequency.exponentialRampToValueAtTime(base * 2.8, t0 + 1.05);
+    oscB.frequency.setValueAtTime(base * 1.5, t0);
+    oscB.frequency.exponentialRampToValueAtTime(base * 4.2, t0 + 1.05);
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(180, t0);
+    filt.frequency.exponentialRampToValueAtTime(2200, t0 + 1.05);
+    filt.Q.value = 3.0;
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(0.16 * gScale, t0 + 0.72);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.18);
+    oscA.connect(filt);
+    oscB.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.sfxGain);
+    oscA.start(t0);
+    oscB.start(t0);
+    oscA.stop(t0 + 1.22);
+    oscB.stop(t0 + 1.22);
+    this.playBuffer(this.foley.get('enchant'), { gain: 0.44 * gScale, rate: 0.65, reverbSend: 0.55 });
+  }
+
+  public startCinematicFlightLoop(toDim: 'overworld' | 'inferno' | 'void'): {
+    update: (speed01: number, progress: number) => void;
+    stop: () => void;
+  } {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) {
+      return { update: () => {}, stop: () => {} };
+    }
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    // Procedural filtered noise slipstream for high-speed flight
+    const bufSize = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    noise.loop = true;
+
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(260, t0);
+    band.Q.value = 1.4;
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, t0);
+
+    // Evolving harmonic cosmic drone
+    const padA = ctx.createOscillator();
+    const padB = ctx.createOscillator();
+    const padFilt = ctx.createBiquadFilter();
+    const padGain = ctx.createGain();
+    padA.type = 'triangle';
+    padB.type = 'sine';
+    const rootHz = toDim === 'inferno' ? 65.41 : 82.41; // C2 vs E2
+    padA.frequency.setValueAtTime(rootHz, t0);
+    padB.frequency.setValueAtTime(rootHz * 1.498, t0);
+    padFilt.type = 'lowpass';
+    padFilt.frequency.setValueAtTime(360, t0);
+    padGain.gain.setValueAtTime(0.0001, t0);
+
+    noise.connect(band);
+    band.connect(noiseGain);
+    noiseGain.connect(this.sfxGain);
+
+    padA.connect(padFilt);
+    padB.connect(padFilt);
+    padFilt.connect(padGain);
+    padGain.connect(this.sfxGain);
+
+    noise.start(t0);
+    padA.start(t0);
+    padB.start(t0);
+
+    let stopped = false;
+    return {
+      update: (speed01: number, progress: number) => {
+        if (stopped || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const s = Math.max(0, Math.min(1, speed01));
+        const p = Math.max(0, Math.min(1, progress));
+        const fade = p < 0.08 ? p / 0.08 : p > 0.9 ? Math.max(0, (1 - p) / 0.1) : 1;
+        band.frequency.setTargetAtTime(220 + s * 1450, now, 0.08);
+        noiseGain.gain.setTargetAtTime((0.025 + s * 0.115) * gScale * fade, now, 0.08);
+        padFilt.frequency.setTargetAtTime(280 + s * 980, now, 0.12);
+        padA.frequency.setTargetAtTime(rootHz * (1 + s * 0.25), now, 0.15);
+        padB.frequency.setTargetAtTime(rootHz * 1.498 * (1 + s * 0.34), now, 0.15);
+        padGain.gain.setTargetAtTime((0.04 + s * 0.095) * gScale * fade, now, 0.12);
+      },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        try {
+          const now = ctx.currentTime;
+          noiseGain.gain.setTargetAtTime(0.0001, now, 0.08);
+          padGain.gain.setTargetAtTime(0.0001, now, 0.08);
+          window.setTimeout(() => {
+            try {
+              noise.stop();
+              padA.stop();
+              padB.stop();
+              noise.disconnect();
+              padA.disconnect();
+              padB.disconnect();
+            } catch {
+              // Ignore already stopped
+            }
+          }, 340);
+        } catch {
+          // Ignore
+        }
+      },
+    };
+  }
+
+  public playCinematicSymbolChime(toDim: 'overworld' | 'inferno' | 'void') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const t0 = this.ctx.currentTime;
+    const notes = toDim === 'inferno' ? [293.66, 440, 587.33] : [392.0, 523.25, 659.25];
+    notes.forEach((hz, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const st = t0 + i * 0.06;
+      osc.frequency.setValueAtTime(hz, st);
+      gain.gain.setValueAtTime(0.0001, st);
+      gain.gain.linearRampToValueAtTime(0.045 * gScale, st + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, st + 0.65);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(st);
+      osc.stop(st + 0.68);
+    });
+  }
+
+  public playCinematicMaterialise(toDim: 'overworld' | 'inferno' | 'void') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const t0 = this.ctx.currentTime;
+    // Tectonic swell as destination terrain assembles ahead
+    const osc = this.ctx.createOscillator();
+    const filt = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    const f0 = toDim === 'inferno' ? 48 : 64;
+    osc.frequency.setValueAtTime(f0, t0);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 2.1, t0 + 1.35);
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(420, t0);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(0.18 * gScale, t0 + 0.55);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.55);
+    osc.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 1.6);
+    this.playBuffer(this.foley.get('enchant'), { gain: 0.48 * gScale, rate: 0.78, reverbSend: 0.6 });
+  }
+
+  public playCinematicArrival(toDim: 'overworld' | 'inferno' | 'void') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const chord =
+      toDim === 'inferno'
+        ? [130.81, 196.0, 261.63, 392.0] // Warm resonant power chord
+        : [196.0, 246.94, 293.66, 392.0]; // Open serene G major
+    const t0 = this.ctx.currentTime;
+    chord.forEach((hz, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      const st = t0 + idx * 0.04;
+      osc.frequency.setValueAtTime(hz, st);
+      gain.gain.setValueAtTime(0.0001, st);
+      gain.gain.linearRampToValueAtTime(0.055 * gScale, st + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.0001, st + 1.3);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(st);
+      osc.stop(st + 1.35);
+    });
+  }
+
   // ---------- Natural Formant-Smoothed Animal & Creature Voices ----------
 
   private playFormantVoice(
@@ -1236,6 +1516,68 @@ export class SoundEngine {
         break;
       case 'egg':
         this.playFormantVoice(380, 510, 0.08, 1100, 0.07, 1.1);
+        break;
+      case 'cinder_strider':
+        this.playFormantVoice(118 * j, 82 * j, 0.36, 460, 0.12, 1.7);
+        break;
+      case 'ash_wraith':
+        this.playFormantVoice(260 * j, 155 * j, 0.62, 680, 0.13, 2.5);
+        break;
+      case 'ember_stalker':
+        this.playFormantVoice(195 * j, 112 * j, 0.24, 620, 0.14, 1.9);
+        break;
+      case 'sulfur_hopper':
+        this.playBuffer(this.foley.get('bubble'), { gain: 0.36, rate: 0.85 * j });
+        break;
+      case 'crimson_crawler':
+        this.playBuffer(this.foley.get('hitStone'), { gain: 0.32, rate: 1.2 * j });
+        break;
+      case 'abyssal_ray':
+        this.playFormantVoice(168 * j, 224 * j, 0.44, 540, 0.08, 2.0);
+        break;
+      case 'frostbound_warden':
+        this.playFormantVoice(78 * j, 52 * j, 0.68, 340, 0.18, 2.2);
+        this.playBuffer(this.foley.get('hitGlass' as keyof FoleyBankPcm) ?? this.foley.get('enchant'), {
+          gain: 0.24,
+          rate: 0.72 * j,
+        });
+        break;
+      case 'flarex':
+        this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.42, rate: 1.15 * j });
+        this.playFormantVoice(240 * j, 360 * j, 0.22, 920, 0.08, 1.8);
+        break;
+      case 'varkun':
+        this.playFormantVoice(165 * j, 132 * j, 0.18, 540, 0.11, 1.5);
+        break;
+      case 'kumbaron':
+        this.playFormantVoice(105 * j, 76 * j, 0.34, 410, 0.15, 1.8);
+        break;
+      case 'kratos':
+        this.playBuffer(this.foley.get('hitStone'), { gain: 0.38, rate: 0.85 * j });
+        this.playFormantVoice(92 * j, 68 * j, 0.36, 360, 0.12, 2.0);
+        break;
+      case 'ghast':
+        this.playFormantVoice(520 * j, 290 * j, 0.72, 1180, 0.12, 2.6);
+        break;
+      case 'boarox':
+        this.playFormantVoice(112 * j, 74 * j, 0.28, 380, 0.14, 1.6);
+        break;
+      case 'ashwalker':
+        this.playFormantVoice(210 * j, 265 * j, 0.22, 560, 0.09, 1.4);
+        break;
+      case 'gravemaw':
+        this.playFormantVoice(142 * j, 96 * j, 0.32, 460, 0.12, 1.7);
+        break;
+      case 'endermen':
+        this.playFormantVoice(460 * j, 185 * j, 0.36, 1350, 0.1, 2.8);
+        break;
+      case 'meglarox':
+        this.playBuffer(this.foley.get('bubble'), { gain: 0.42, rate: 0.65 * j });
+        this.playFormantVoice(152 * j, 108 * j, 0.24, 520, 0.11, 1.6);
+        break;
+      case 'dracula':
+        this.playFormantVoice(72 * j, 44 * j, 0.88, 320, 0.22, 2.4);
+        this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.36, rate: 0.68 * j });
         break;
       default:
         break;

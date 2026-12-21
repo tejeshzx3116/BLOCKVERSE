@@ -3,7 +3,7 @@ import { BLOCK_DEFS, getItemDef } from './blocks';
 import { BlockType, ItemId } from './types';
 
 export const ATLAS_COLS = 8;
-export const ATLAS_ROWS = 16;
+export const ATLAS_ROWS = 32; // Exact power-of-two height (8x32 tiles -> 512x2048 padded GPU atlas; 0..127 untouched)
 export const TILE_SIZE = 16;
 
 function mulberry32(seed: number) {
@@ -956,6 +956,722 @@ function paintAtlas(ctx: CanvasRenderingContext2D) {
     ctx.strokeStyle = '#6b7280';
     ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
   }
+
+  // --- Stage 3 Overworld 16-Biome Ecosystem Tiles (96..127 — exact 8x16 POT atlas!) ---
+  // 96: Basalt Side (hexagonal dark volcanic striations)
+  {
+    const [ox, oy] = pos(96);
+    drawNoiseTile(ctx, ox, oy, ['#34363d', '#2b2d33', '#3e4049', '#23252a'], 401);
+    ctx.fillStyle = '#1b1c20';
+    ctx.fillRect(ox + 3, oy, 1, 16);
+    ctx.fillRect(ox + 8, oy, 1, 16);
+    ctx.fillRect(ox + 13, oy, 1, 16);
+    ctx.fillStyle = 'rgba(130, 136, 152, 0.25)';
+    ctx.fillRect(ox + 4, oy, 1, 16);
+    ctx.fillRect(ox + 9, oy, 1, 16);
+  }
+  // 97: Basalt Top
+  {
+    const [ox, oy] = pos(97);
+    drawNoiseTile(ctx, ox, oy, ['#464952', '#3a3c45', '#52555f', '#2f3138'], 402);
+    ctx.strokeStyle = '#1d1e24';
+    ctx.strokeRect(ox + 1.5, oy + 1.5, 13, 13);
+    ctx.fillStyle = '#26282e';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+  }
+  // 98: Volcanic Rock
+  drawNoiseTile(ctx, ...pos(98), ['#2a2326', '#211b1e', '#382c2c', '#181416'], 403);
+  // 99: Volcanic Ash
+  drawNoiseTile(ctx, ...pos(99), ['#68666a', '#5b595e', '#76747a', '#4f4d52'], 404);
+  // 100: Magma Block (glowing molten fissures inside dark basalt crust)
+  {
+    const [ox, oy] = pos(100);
+    drawNoiseTile(ctx, ox, oy, ['#2d1b18', '#1e1210', '#3d221c'], 405);
+    ctx.fillStyle = '#ea580c';
+    ctx.fillRect(ox + 2, oy + 3, 5, 2);
+    ctx.fillRect(ox + 9, oy + 1, 3, 6);
+    ctx.fillRect(ox + 4, oy + 10, 8, 2);
+    ctx.fillRect(ox + 1, oy + 7, 4, 2);
+    ctx.fillRect(ox + 12, oy + 11, 3, 4);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(ox + 3, oy + 3, 3, 1);
+    ctx.fillRect(ox + 10, oy + 2, 1, 4);
+    ctx.fillRect(ox + 5, oy + 10, 5, 1);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(ox + 10, oy + 3, 1, 1);
+    ctx.fillRect(ox + 7, oy + 10, 1, 1);
+  }
+  // 101: Lava Fallback / Icon Tile
+  {
+    const [ox, oy] = pos(101);
+    drawNoiseTile(ctx, ox, oy, ['#ea580c', '#f97316', '#dc2626', '#c2410c'], 406);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(ox + 2, oy + 2, 5, 2);
+    ctx.fillRect(ox + 8, oy + 7, 6, 2);
+    ctx.fillRect(ox + 1, oy + 12, 6, 2);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(ox + 3, oy + 2, 2, 1);
+    ctx.fillRect(ox + 10, oy + 7, 2, 1);
+  }
+  // 102: Volcanic Ore
+  drawOreTile(ctx, ...pos(102), ['#ea580c', '#f97316', '#facc15', '#fef08a'], 407);
+  // 103: Swamp Mud
+  drawNoiseTile(ctx, ...pos(103), ['#3f3833', '#352f2a', '#494039', '#2c2623'], 408);
+  // 104: Moss Block
+  drawNoiseTile(ctx, ...pos(104), ['#4e7a2b', '#5e8f34', '#406622', '#6fa33e'], 409);
+  // 105: Packed Ice
+  {
+    const [ox, oy] = pos(105);
+    drawNoiseTile(ctx, ox, oy, ['#8cb8de', '#9ac4e8', '#7baad1', '#b4d6f2'], 410);
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(ox + 2, oy + 2, 6, 1);
+    ctx.fillRect(ox + 7, oy + 9, 7, 1);
+  }
+  // 106: Jungle Wood Side (warm mossy brown bark)
+  {
+    const [ox, oy] = pos(106);
+    drawNoiseTile(ctx, ox, oy, ['#59442b', '#4d3a23', '#664f33'], 411);
+    ctx.fillStyle = '#4a7c28';
+    ctx.fillRect(ox + 2, oy + 2, 2, 5);
+    ctx.fillRect(ox + 10, oy + 8, 3, 4);
+    ctx.fillStyle = '#362716';
+    ctx.fillRect(ox + 6, oy, 1, 16);
+    ctx.fillRect(ox + 13, oy, 1, 16);
+  }
+  // 107: Acacia Wood Side (silver-grey grooved bark)
+  {
+    const [ox, oy] = pos(107);
+    drawNoiseTile(ctx, ox, oy, ['#6b6560', '#5e5853', '#78726d', '#504b47'], 412);
+    ctx.fillStyle = '#3c3835';
+    ctx.fillRect(ox + 4, oy, 1, 16);
+    ctx.fillRect(ox + 10, oy + 3, 1, 13);
+  }
+  // 108: Swamp Wood Side (dark gnarled bogwood)
+  {
+    const [ox, oy] = pos(108);
+    drawNoiseTile(ctx, ox, oy, ['#3d3024', '#31261c', '#493a2b'], 413);
+    ctx.fillStyle = '#3f5a2d';
+    ctx.fillRect(ox + 1, oy + 9, 4, 4);
+    ctx.fillRect(ox + 11, oy + 3, 3, 5);
+  }
+  // 109: Palm Wood Side (ringed sandy bark)
+  {
+    const [ox, oy] = pos(109);
+    drawNoiseTile(ctx, ox, oy, ['#9c7d56', '#8d6f49', '#ab8d64'], 414);
+    ctx.fillStyle = '#634c30';
+    ctx.fillRect(ox, oy + 3, 16, 1);
+    ctx.fillRect(ox, oy + 8, 16, 1);
+    ctx.fillRect(ox, oy + 13, 16, 1);
+  }
+  // 110..114: Jungle, Acacia, Spruce, Palm, Swamp Leaves
+  const paintLeaf = (tileIdx: number, palette: string[], seed: number) => {
+    const [ox, oy] = pos(tileIdx);
+    const rand = mulberry32(seed);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        if (rand() < 0.14 && (x + y) % 2 === 0) continue;
+        ctx.fillStyle = palette[Math.floor(rand() * palette.length)];
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+    }
+  };
+  paintLeaf(110, ['#237a24', '#2e912e', '#1a5f1b', '#3ca837'], 415);
+  paintLeaf(111, ['#6a7d2d', '#7d9135', '#586923', '#90a33e'], 416);
+  paintLeaf(112, ['#244d38', '#2e6147', '#1a3b2a', '#3b7356'], 417);
+  paintLeaf(113, ['#4ea632', '#5ec03c', '#3c8724', '#75cf4a'], 418);
+  paintLeaf(114, ['#44592c', '#384a24', '#526b36', '#2c3b1b'], 419);
+
+  // 115: Tall Grass (transparent cross sprite)
+  {
+    const [ox, oy] = pos(115);
+    const blades = [2, 4, 6, 8, 10, 12, 13];
+    blades.forEach((bx, i) => {
+      const h = 5 + ((i * 3) % 7);
+      ctx.fillStyle = i % 2 === 0 ? '#5ea836' : '#4a8c28';
+      ctx.fillRect(ox + bx, oy + 16 - h, 1, h);
+      if (h > 8) {
+        ctx.fillStyle = '#79c949';
+        ctx.fillRect(ox + bx, oy + 16 - h, 1, 2);
+      }
+    });
+  }
+  // 116: Fern
+  {
+    const [ox, oy] = pos(116);
+    ctx.fillStyle = '#2f7a2c';
+    ctx.fillRect(ox + 7, oy + 6, 2, 10);
+    for (let i = 0; i < 4; i++) {
+      const y = oy + 4 + i * 3;
+      const w = 2 + i;
+      ctx.fillStyle = i % 2 === 0 ? '#3fa13b' : '#2c7028';
+      ctx.fillRect(ox + 7 - w, y, w, 2);
+      ctx.fillRect(ox + 9, y, w, 2);
+    }
+  }
+  // 117: Wildflower
+  {
+    const [ox, oy] = pos(117);
+    ctx.fillStyle = '#3f8a2c';
+    ctx.fillRect(ox + 7, oy + 7, 2, 9);
+    ctx.fillRect(ox + 5, oy + 11, 2, 2);
+    ctx.fillRect(ox + 9, oy + 10, 2, 2);
+    ctx.fillStyle = '#f43f5e';
+    ctx.fillRect(ox + 5, oy + 4, 6, 4);
+    ctx.fillRect(ox + 6, oy + 3, 4, 6);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(ox + 7, oy + 5, 2, 2);
+  }
+  // 118: Dead Bush
+  {
+    const [ox, oy] = pos(118);
+    ctx.fillStyle = '#785634';
+    ctx.fillRect(ox + 7, oy + 9, 2, 7);
+    ctx.fillRect(ox + 4, oy + 6, 3, 2);
+    ctx.fillRect(ox + 9, oy + 7, 3, 2);
+    ctx.fillRect(ox + 2, oy + 4, 2, 3);
+    ctx.fillRect(ox + 12, oy + 4, 2, 4);
+    ctx.fillStyle = '#5c3f24';
+    ctx.fillRect(ox + 6, oy + 12, 4, 4);
+  }
+  // 119: River Reeds
+  {
+    const [ox, oy] = pos(119);
+    [3, 8, 12].forEach((bx, i) => {
+      ctx.fillStyle = i === 1 ? '#578a2b' : '#699e36';
+      ctx.fillRect(ox + bx, oy + (i === 1 ? 1 : 3), 2, i === 1 ? 15 : 13);
+      ctx.fillStyle = '#59331e';
+      ctx.fillRect(ox + bx, oy + (i === 1 ? 2 : 4), 2, 4);
+    });
+  }
+  // 120: Lily Pad
+  {
+    const [ox, oy] = pos(120);
+    ctx.fillStyle = '#2d7a2b';
+    ctx.fillRect(ox + 3, oy + 3, 10, 10);
+    ctx.fillRect(ox + 2, oy + 5, 12, 6);
+    ctx.fillRect(ox + 5, oy + 2, 6, 12);
+    ctx.fillStyle = '#4ea63f';
+    ctx.fillRect(ox + 4, oy + 4, 7, 7);
+    ctx.clearRect(ox + 8, oy + 8, 6, 2);
+  }
+  // 121: Ocean Kelp
+  {
+    const [ox, oy] = pos(121);
+    for (let y = 0; y < 16; y++) {
+      const sway = Math.round(Math.sin(y * 0.55) * 1.4);
+      ctx.fillStyle = y % 3 === 0 ? '#1b6b45' : '#278a59';
+      ctx.fillRect(ox + 6 + sway, oy + y, 3, 1);
+    }
+  }
+  // 122..124: Pink, Blue, Gold Coral
+  drawNoiseTile(ctx, ...pos(122), ['#ec4899', '#db2777', '#f472b6', '#be185d'], 420);
+  drawNoiseTile(ctx, ...pos(123), ['#0ea5e9', '#0284c7', '#38bdf8', '#0369a1'], 421);
+  drawNoiseTile(ctx, ...pos(124), ['#f59e0b', '#d97706', '#fbbf24', '#b45309'], 422);
+  // 125: Glow Flora (bioluminescent teal-cyan mushrooms)
+  {
+    const [ox, oy] = pos(125);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(ox + 5, oy + 10, 2, 6);
+    ctx.fillRect(ox + 10, oy + 11, 2, 5);
+    ctx.fillStyle = '#0d9488';
+    ctx.fillRect(ox + 3, oy + 6, 6, 4);
+    ctx.fillRect(ox + 8, oy + 8, 6, 3);
+    ctx.fillStyle = '#5eead4';
+    ctx.fillRect(ox + 4, oy + 7, 4, 2);
+    ctx.fillRect(ox + 9, oy + 8, 4, 2);
+    ctx.fillStyle = '#ccfbf1';
+    ctx.fillRect(ox + 5, oy + 7, 1, 1);
+    ctx.fillRect(ox + 11, oy + 8, 1, 1);
+  }
+  // 126: Mossy Stone Bricks
+  {
+    const [ox, oy] = pos(126);
+    drawBrickPattern(ctx, ox, oy, ['#787e85', '#6c7278', '#868c94'], '#43484f', 423);
+    const rand = mulberry32(424);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        if (rand() < 0.25) {
+          ctx.fillStyle = rand() > 0.5 ? '#3d7c2a' : '#529c36';
+          ctx.fillRect(ox + x, oy + y, 1, 1);
+        }
+      }
+    }
+  }
+  // 127: Jungle Planks (warm cinnamon timber)
+  {
+    const [ox, oy] = pos(127);
+    drawNoiseTile(ctx, ox, oy, ['#a8744d', '#986642', '#b8835b'], 425);
+    for (let y = 0; y < 16; y += 4) {
+      ctx.fillStyle = '#5f3a21';
+      ctx.fillRect(ox, oy + y, 16, 1);
+    }
+  }
+
+  // --- Stage 4 Inferno Dimension Tiles (128..161) ---
+  // 128: Inferno Portal (swirling amber-crimson-violet energy curtain)
+  {
+    const [ox, oy] = pos(128);
+    const rand = mulberry32(501);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const wave = Math.sin(x * 0.65 + y * 0.45) + Math.cos(x * 0.4 - y * 0.7);
+        const col =
+          wave > 1.1 ? '#ff9d2e'
+          : wave > 0.3 ? '#d946ef'
+          : wave > -0.45 ? '#9333ea'
+          : '#581c87';
+        ctx.fillStyle = rand() > 0.9 ? '#fde047' : col;
+        ctx.globalAlpha = 0.84;
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // 129: Infernal Stone (deep charred volcanic slate)
+  {
+    const [ox, oy] = pos(129);
+    drawNoiseTile(ctx, ox, oy, ['#342529', '#2b1e22', '#3f2e33', '#24181b'], 502);
+    ctx.fillStyle = 'rgba(255, 110, 60, 0.1)';
+    ctx.fillRect(ox + 2, oy + 6, 7, 1);
+    ctx.fillRect(ox + 7, oy + 12, 6, 1);
+  }
+  // 130: Scorched Basalt side (vertical volcanic columns)
+  {
+    const [ox, oy] = pos(130);
+    drawNoiseTile(ctx, ox, oy, ['#2d2f36', '#25272d', '#3a3d45', '#1f2026'], 503);
+    for (let x = 0; x < 16; x += 4) {
+      ctx.fillStyle = '#17181c';
+      ctx.fillRect(ox + x, oy, 1, 16);
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(ox + x + 1, oy, 1, 16);
+    }
+  }
+  // 131: Scorched Basalt top
+  {
+    const [ox, oy] = pos(131);
+    drawNoiseTile(ctx, ox, oy, ['#31343b', '#282b31', '#3b3e46'], 504);
+    ctx.strokeStyle = '#1b1d22';
+    ctx.strokeRect(ox + 1.5, oy + 1.5, 13, 13);
+  }
+  // 132: Polished Basalt
+  {
+    const [ox, oy] = pos(132);
+    drawNoiseTile(ctx, ox, oy, ['#3c3e47', '#353740', '#454852'], 505);
+    ctx.strokeStyle = '#25272e';
+    ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(ox + 1, oy + 1, 14, 1);
+  }
+  // 133: Basalt Bricks (fortress masonry)
+  {
+    const [ox, oy] = pos(133);
+    drawNoiseTile(ctx, ox, oy, ['#36323a', '#2e2a32', '#413c46'], 506);
+    ctx.fillStyle = '#1a171c';
+    ctx.fillRect(ox, oy + 7, 16, 1);
+    ctx.fillRect(ox, oy + 15, 16, 1);
+    ctx.fillRect(ox + 7, oy, 1, 8);
+    ctx.fillRect(ox + 3, oy + 8, 1, 7);
+    ctx.fillRect(ox + 12, oy + 8, 1, 7);
+  }
+  // 134: Fractured Obsidian (indigo-black with violet fracture lines)
+  {
+    const [ox, oy] = pos(134);
+    drawNoiseTile(ctx, ox, oy, ['#191426', '#110d1c', '#261e38', '#0d0916'], 507);
+    ctx.fillStyle = '#6d28d9';
+    ctx.fillRect(ox + 3, oy + 2, 2, 1);
+    ctx.fillRect(ox + 4, oy + 3, 2, 1);
+    ctx.fillRect(ox + 10, oy + 9, 3, 1);
+    ctx.fillRect(ox + 11, oy + 10, 1, 3);
+  }
+  // 135: Glowing Obsidian (magma-veined volcanic glass)
+  {
+    const [ox, oy] = pos(135);
+    drawNoiseTile(ctx, ox, oy, ['#1d1526', '#140f1c', '#2c1e36'], 508);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(ox + 2, oy + 4, 4, 1);
+    ctx.fillRect(ox + 5, oy + 5, 2, 3);
+    ctx.fillRect(ox + 10, oy + 3, 3, 2);
+    ctx.fillRect(ox + 9, oy + 11, 4, 2);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(ox + 5, oy + 6, 1, 1);
+    ctx.fillRect(ox + 11, oy + 11, 1, 1);
+  }
+  // 136: Dense Ash / Ash top
+  {
+    const [ox, oy] = pos(136);
+    drawNoiseTile(ctx, ox, oy, ['#5b5454', '#4d4647', '#6a6261', '#3f3a3b'], 509);
+  }
+  // 137: Ash Soil side
+  {
+    const [ox, oy] = pos(137);
+    drawNoiseTile(ctx, ox, oy, ['#3b2d2b', '#302422', '#473634'], 510);
+    drawNoiseTile(ctx, ox, oy, ['#5d5555', '#4f4848', '#696060'], 511);
+    ctx.fillStyle = '#3b2d2b';
+    ctx.fillRect(ox, oy + 5, 16, 11);
+    ctx.fillStyle = '#5d5555';
+    ctx.fillRect(ox + 2, oy + 5, 3, 2);
+    ctx.fillRect(ox + 9, oy + 5, 4, 2);
+  }
+  // 138: Infernal Soil side
+  {
+    const [ox, oy] = pos(138);
+    drawNoiseTile(ctx, ox, oy, ['#3c221d', '#311a16', '#4a2923'], 512);
+    ctx.fillStyle = '#b93818';
+    ctx.fillRect(ox, oy, 16, 4);
+    ctx.fillStyle = '#ea580c';
+    ctx.fillRect(ox + 1, oy + 3, 3, 2);
+    ctx.fillRect(ox + 8, oy + 3, 4, 2);
+    ctx.fillRect(ox + 13, oy + 3, 2, 1);
+  }
+  // 139: Infernal Soil top (warm ember moss)
+  {
+    const [ox, oy] = pos(139);
+    drawNoiseTile(ctx, ox, oy, ['#9c2f16', '#b83c1c', '#7c2411', '#d9571c'], 513);
+  }
+  // 140: Sulfur Soil side
+  {
+    const [ox, oy] = pos(140);
+    drawNoiseTile(ctx, ox, oy, ['#4a4024', '#3d341c', '#574c2c'], 514);
+    ctx.fillStyle = '#9ca128';
+    ctx.fillRect(ox, oy, 16, 4);
+    ctx.fillStyle = '#c9cf3c';
+    ctx.fillRect(ox + 3, oy + 3, 3, 2);
+    ctx.fillRect(ox + 10, oy + 3, 4, 2);
+  }
+  // 141: Sulfur Soil top
+  {
+    const [ox, oy] = pos(141);
+    drawNoiseTile(ctx, ox, oy, ['#9ea32a', '#b5ba38', '#838720', '#c7cc43'], 515);
+  }
+  // 142: Sulfur Rock
+  {
+    const [ox, oy] = pos(142);
+    drawNoiseTile(ctx, ox, oy, ['#8c8332', '#787028', '#a39940', '#635c20'], 516);
+    ctx.fillStyle = '#e5df55';
+    ctx.fillRect(ox + 3, oy + 5, 3, 2);
+    ctx.fillRect(ox + 10, oy + 10, 2, 2);
+  }
+  // 143: Ember Log side
+  {
+    const [ox, oy] = pos(143);
+    drawNoiseTile(ctx, ox, oy, ['#2e1d19', '#241612', '#3a2520'], 517);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(ox + 3, oy + 2, 1, 5);
+    ctx.fillRect(ox + 11, oy + 6, 1, 7);
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(ox + 7, oy + 9, 1, 4);
+  }
+  // 144: Ember Log top
+  {
+    const [ox, oy] = pos(144);
+    drawNoiseTile(ctx, ox, oy, ['#2c1a15', '#3d241d'], 518);
+    ctx.strokeStyle = '#ea580c';
+    ctx.strokeRect(ox + 2.5, oy + 2.5, 11, 11);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+  }
+  // 145: Ember Planks
+  {
+    const [ox, oy] = pos(145);
+    drawNoiseTile(ctx, ox, oy, ['#6b2d1f', '#5c2519', '#7d3625'], 519);
+    for (let y = 0; y < 16; y += 4) {
+      ctx.fillStyle = '#38150e';
+      ctx.fillRect(ox, oy + y, 16, 1);
+    }
+  }
+  // 146: Ember Leaves (glowing cutout canopy)
+  {
+    const [ox, oy] = pos(146);
+    const rand = mulberry32(520);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const r = rand();
+        if (r > 0.24) {
+          ctx.fillStyle = r > 0.85 ? '#fde047' : r > 0.62 ? '#f97316' : r > 0.42 ? '#dc2626' : '#9a3412';
+          ctx.fillRect(ox + x, oy + y, 1, 1);
+        }
+      }
+    }
+  }
+  // 147: Crimson Fungi Cap
+  {
+    const [ox, oy] = pos(147);
+    drawNoiseTile(ctx, ox, oy, ['#8c1d40', '#751735', '#a8264e'], 521);
+    ctx.fillStyle = '#fb7185';
+    ctx.fillRect(ox + 2, oy + 3, 3, 2);
+    ctx.fillRect(ox + 10, oy + 6, 3, 3);
+    ctx.fillRect(ox + 5, oy + 11, 2, 2);
+  }
+  // 148: Crimson Stem
+  {
+    const [ox, oy] = pos(148);
+    drawNoiseTile(ctx, ox, oy, ['#b88f9a', '#a17884', '#c9a4ae'], 522);
+    for (let x = 2; x < 16; x += 5) {
+      ctx.fillStyle = '#754e5a';
+      ctx.fillRect(ox + x, oy, 1, 16);
+    }
+  }
+  // 149: Glow Cap (cross plant)
+  {
+    const [ox, oy] = pos(149);
+    ctx.fillStyle = '#d6b4bc';
+    ctx.fillRect(ox + 7, oy + 8, 2, 8);
+    ctx.fillStyle = '#f43f5e';
+    ctx.fillRect(ox + 4, oy + 5, 8, 4);
+    ctx.fillRect(ox + 5, oy + 4, 6, 2);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(ox + 6, oy + 5, 2, 1);
+    ctx.fillRect(ox + 10, oy + 7, 1, 1);
+  }
+  // 150: Ash Shrub (cross plant)
+  {
+    const [ox, oy] = pos(150);
+    ctx.fillStyle = '#524949';
+    ctx.fillRect(ox + 7, oy + 9, 2, 7);
+    ctx.fillRect(ox + 4, oy + 6, 3, 4);
+    ctx.fillRect(ox + 9, oy + 5, 3, 5);
+    ctx.fillStyle = '#786e6e';
+    ctx.fillRect(ox + 5, oy + 5, 1, 2);
+    ctx.fillRect(ox + 11, oy + 4, 1, 2);
+  }
+  // 151: Infernal Flower (Ember Bloom)
+  {
+    const [ox, oy] = pos(151);
+    ctx.fillStyle = '#4f2419';
+    ctx.fillRect(ox + 7, oy + 7, 2, 9);
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(ox + 5, oy + 3, 6, 5);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(ox + 7, oy + 4, 2, 2);
+  }
+  // 152: Sulfur Reed
+  {
+    const [ox, oy] = pos(152);
+    ctx.fillStyle = '#9ca326';
+    ctx.fillRect(ox + 5, oy + 3, 2, 13);
+    ctx.fillRect(ox + 10, oy + 1, 2, 15);
+    ctx.fillStyle = '#d9e04f';
+    ctx.fillRect(ox + 5, oy + 2, 2, 2);
+    ctx.fillRect(ox + 10, oy + 1, 2, 3);
+  }
+  // 153: Frost Fern (crystalline cyan plant)
+  {
+    const [ox, oy] = pos(153);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox + 7, oy + 3, 2, 13);
+    ctx.fillRect(ox + 4, oy + 6, 3, 2);
+    ctx.fillRect(ox + 9, oy + 6, 3, 2);
+    ctx.fillRect(ox + 3, oy + 9, 4, 2);
+    ctx.fillRect(ox + 9, oy + 9, 4, 2);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(ox + 7, oy + 2, 2, 2);
+  }
+  // 154: Ember Ore (Ignite Ore)
+  {
+    const [ox, oy] = pos(154);
+    drawNoiseTile(ctx, ox, oy, ['#342529', '#2b1e22', '#3f2e33'], 524);
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(ox + 3, oy + 3, 3, 3);
+    ctx.fillRect(ox + 10, oy + 8, 4, 3);
+    ctx.fillRect(ox + 5, oy + 11, 2, 3);
+    ctx.fillStyle = '#fde047';
+    ctx.fillRect(ox + 4, oy + 4, 1, 1);
+    ctx.fillRect(ox + 11, oy + 9, 1, 1);
+  }
+  // 155: Inferno Quartz Ore
+  {
+    const [ox, oy] = pos(155);
+    drawNoiseTile(ctx, ox, oy, ['#3b2a2d', '#302023', '#473438'], 525);
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(ox + 3, oy + 4, 4, 2);
+    ctx.fillRect(ox + 9, oy + 3, 3, 3);
+    ctx.fillRect(ox + 6, oy + 10, 5, 3);
+    ctx.fillStyle = '#fecdd3';
+    ctx.fillRect(ox + 10, oy + 4, 1, 1);
+  }
+  // 156: Sulfur Ore
+  {
+    const [ox, oy] = pos(156);
+    drawNoiseTile(ctx, ox, oy, ['#3d3724', '#302b1b', '#4a432c'], 526);
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(ox + 2, oy + 3, 4, 3);
+    ctx.fillRect(ox + 9, oy + 9, 4, 4);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(ox + 3, oy + 4, 1, 1);
+    ctx.fillRect(ox + 10, oy + 10, 2, 1);
+  }
+  // 157: Crimson Crystal
+  {
+    const [ox, oy] = pos(157);
+    drawNoiseTile(ctx, ox, oy, ['#881337', '#be123c', '#e11d48', '#fb7185'], 527);
+    ctx.fillStyle = '#ffe4e6';
+    ctx.fillRect(ox + 3, oy + 3, 3, 2);
+    ctx.fillRect(ox + 9, oy + 9, 3, 3);
+  }
+  // 158: Ember Lamp
+  {
+    const [ox, oy] = pos(158);
+    drawNoiseTile(ctx, ox, oy, ['#f59e0b', '#fbbf24', '#fde047', '#ea580c'], 528);
+    ctx.strokeStyle = '#451a03';
+    ctx.strokeRect(ox + 0.5, oy + 0.5, 15, 15);
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(ox + 7, oy, 2, 16);
+    ctx.fillRect(ox, oy + 7, 16, 2);
+  }
+  // 159: Frost Obsidian
+  {
+    const [ox, oy] = pos(159);
+    drawNoiseTile(ctx, ox, oy, ['#10182e', '#0a1021', '#1a2744'], 529);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(ox + 2, oy + 3, 4, 1);
+    ctx.fillRect(ox + 5, oy + 4, 2, 3);
+    ctx.fillRect(ox + 9, oy + 10, 4, 2);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(ox + 10, oy + 10, 1, 1);
+  }
+  // 160: Rime Ice (glowing translucent cyan-white)
+  {
+    const [ox, oy] = pos(160);
+    ctx.globalAlpha = 0.88;
+    drawNoiseTile(ctx, ox, oy, ['#7dd3fc', '#bae6fd', '#38bdf8', '#e0f2fe'], 530);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(ox + 2, oy + 2, 4, 1);
+    ctx.fillRect(ox + 10, oy + 8, 3, 1);
+    ctx.globalAlpha = 1;
+  }
+  // 161: Frost Ash
+  {
+    const [ox, oy] = pos(161);
+    drawNoiseTile(ctx, ox, oy, ['#cbd5e1', '#b6c7d9', '#e2e8f0', '#9db3c9'], 531);
+  }
+  // 162: Voidstone (stratified ancient dark slate-charcoal with subtle navy veins)
+  {
+    const [ox, oy] = pos(162);
+    drawNoiseTile(ctx, ox, oy, ['#181826', '#141420', '#1e1e30', '#11111b'], 601);
+    ctx.fillStyle = 'rgba(76, 86, 130, 0.22)';
+    ctx.fillRect(ox + 1, oy + 3, 7, 1);
+    ctx.fillRect(ox + 7, oy + 9, 7, 1);
+    ctx.fillRect(ox + 2, oy + 13, 6, 1);
+    ctx.fillStyle = 'rgba(4, 4, 10, 0.65)';
+    ctx.fillRect(ox + 1, oy + 4, 7, 1);
+    ctx.fillRect(ox + 8, oy + 10, 6, 1);
+    ctx.fillRect(ox + 3, oy + 14, 5, 1);
+  }
+  // 163: Cracked Voidstone (monolith rock traced with subtle glowing violet fissures)
+  {
+    const [ox, oy] = pos(163);
+    drawNoiseTile(ctx, ox, oy, ['#171625', '#12111d', '#201d32', '#0f0e19'], 602);
+    ctx.fillStyle = '#090710';
+    ctx.fillRect(ox + 2, oy + 2, 1, 6);
+    ctx.fillRect(ox + 3, oy + 7, 5, 1);
+    ctx.fillRect(ox + 7, oy + 8, 1, 5);
+    ctx.fillRect(ox + 11, oy + 1, 1, 5);
+    ctx.fillRect(ox + 10, oy + 5, 4, 1);
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.72)';
+    ctx.fillRect(ox + 3, oy + 7, 3, 1);
+    ctx.fillRect(ox + 11, oy + 3, 1, 2);
+    ctx.fillRect(ox + 7, oy + 10, 1, 2);
+  }
+  // 164: Abyssal Slate (deep layered cavern shale)
+  {
+    const [ox, oy] = pos(164);
+    drawNoiseTile(ctx, ox, oy, ['#11121e', '#0d0e18', '#17192a', '#0a0a13'], 603);
+    ctx.fillStyle = 'rgba(54, 62, 102, 0.2)';
+    for (let y = 1; y < 16; y += 3) {
+      ctx.fillRect(ox + ((y * 3) % 5), oy + y, 10, 1);
+    }
+    ctx.fillStyle = 'rgba(3, 3, 8, 0.72)';
+    for (let y = 2; y < 16; y += 3) {
+      ctx.fillRect(ox, oy + y, 16, 1);
+    }
+  }
+  // 165: Voidsoil Top (muted plum-charcoal organic dusk turf)
+  {
+    const [ox, oy] = pos(165);
+    drawNoiseTile(ctx, ox, oy, ['#241b33', '#1e162b', '#2c2140', '#181224'], 604);
+    const rand = mulberry32(605);
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = rand() > 0.55 ? '#392854' : '#140f1d';
+      ctx.fillRect(ox + Math.floor(rand() * 14), oy + Math.floor(rand() * 14), 2, 1);
+    }
+    ctx.fillStyle = '#5b3f82';
+    ctx.fillRect(ox + 4, oy + 3, 1, 1);
+    ctx.fillRect(ox + 12, oy + 10, 1, 1);
+  }
+  // 166: Voidsoil Side (overhanging dusk turf over Voidstone base)
+  {
+    const [ox, oy] = pos(166);
+    drawNoiseTile(ctx, ox, oy, ['#181826', '#141420', '#1e1e30', '#11111b'], 606);
+    const rim = [4, 5, 4, 3, 4, 6, 4, 5, 3, 4, 5, 4, 6, 4, 3, 4];
+    for (let x = 0; x < 16; x++) {
+      for (let y = 0; y < rim[x]; y++) {
+        ctx.fillStyle = y === 0 ? '#392854' : y === rim[x] - 1 ? '#1c1329' : '#261b38';
+        ctx.fillRect(ox + x, oy + y, 1, 1);
+      }
+      ctx.fillStyle = 'rgba(6, 4, 12, 0.72)';
+      ctx.fillRect(ox + x, oy + rim[x], 1, 1);
+    }
+  }
+  // 167: Void Mycelium (dark-violet organic fibrous bark/fronds)
+  {
+    const [ox, oy] = pos(167);
+    drawNoiseTile(ctx, ox, oy, ['#2d1b46', '#24143a', '#3b245c', '#1c102e'], 607);
+    ctx.fillStyle = '#583482';
+    ctx.fillRect(ox + 2, oy + 1, 1, 12);
+    ctx.fillRect(ox + 6, oy + 3, 1, 11);
+    ctx.fillRect(ox + 11, oy + 2, 1, 13);
+    ctx.fillStyle = 'rgba(167, 139, 250, 0.45)';
+    ctx.fillRect(ox + 2, oy + 4, 1, 2);
+    ctx.fillRect(ox + 11, oy + 9, 1, 2);
+    ctx.fillRect(ox + 6, oy + 7, 1, 1);
+  }
+  // 168: Void Crystal (dark glass prism housing radiant violet core facets)
+  {
+    const [ox, oy] = pos(168);
+    drawNoiseTile(ctx, ox, oy, ['#2e1065', '#4c1d95', '#6d28d9', '#3b0764'], 608);
+    ctx.fillStyle = '#a855f7';
+    ctx.fillRect(ox + 3, oy + 2, 4, 5);
+    ctx.fillRect(ox + 8, oy + 6, 5, 6);
+    ctx.fillStyle = '#d8b4fe';
+    ctx.fillRect(ox + 4, oy + 3, 2, 3);
+    ctx.fillRect(ox + 9, oy + 7, 2, 3);
+    ctx.fillStyle = '#f5f3ff';
+    ctx.fillRect(ox + 4, oy + 3, 1, 1);
+    ctx.fillRect(ox + 10, oy + 8, 1, 1);
+  }
+  // 169: Rift Obsidian (monolithic black glass with faint indigo sheen)
+  {
+    const [ox, oy] = pos(169);
+    drawNoiseTile(ctx, ox, oy, ['#0a0812', '#0d0b18', '#06050c', '#130e24'], 609);
+    ctx.fillStyle = 'rgba(67, 56, 202, 0.28)';
+    ctx.fillRect(ox + 1, oy + 1, 4, 1);
+    ctx.fillRect(ox + 9, oy + 5, 5, 1);
+    ctx.fillRect(ox + 3, oy + 12, 6, 1);
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.18)';
+    ctx.fillRect(ox + 2, oy + 2, 1, 3);
+    ctx.fillRect(ox + 12, oy + 11, 2, 1);
+  }
+  // 170: Anomaly Lattice (ancient carved cosmic ring frame & violet pulsing core)
+  {
+    const [ox, oy] = pos(170);
+    drawNoiseTile(ctx, ox, oy, ['#171526', '#100e1c', '#201c36'], 610);
+    ctx.fillStyle = '#07060d';
+    ctx.fillRect(ox + 2, oy + 2, 12, 12);
+    ctx.fillStyle = '#312e59';
+    ctx.fillRect(ox + 0, oy + 0, 16, 2);
+    ctx.fillRect(ox + 0, oy + 14, 16, 2);
+    ctx.fillRect(ox + 0, oy + 0, 2, 16);
+    ctx.fillRect(ox + 14, oy + 0, 2, 16);
+    ctx.fillStyle = '#7c3aed';
+    ctx.fillRect(ox + 4, oy + 4, 8, 1);
+    ctx.fillRect(ox + 4, oy + 11, 8, 1);
+    ctx.fillRect(ox + 4, oy + 4, 1, 8);
+    ctx.fillRect(ox + 11, oy + 4, 1, 8);
+    ctx.fillStyle = '#c084fc';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+    ctx.fillStyle = '#ede9fe';
+    ctx.fillRect(ox + 7, oy + 7, 2, 2);
+  }
 }
 
 export const ATLAS_RENDER_SCALE = 2; // Crisp 32x32 rendered tiles from 16x16 voxel motifs (256x512 logical atlas)
@@ -1202,6 +1918,50 @@ export function createAnimatedWaterTexture(tintHex?: string): {
   return { texture, canvas };
 }
 
+/**
+ * Seamlessly tileable 64x64 animated molten lava texture for volcanic craters & magma caves.
+ */
+export function createAnimatedLavaTexture(): {
+  texture: THREE.CanvasTexture;
+  canvas: HTMLCanvasElement;
+} {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+
+  for (let y = 0; y < size; y++) {
+    const ny = (y / size) * Math.PI * 2;
+    for (let x = 0; x < size; x++) {
+      const nx = (x / size) * Math.PI * 2;
+      const v1 = Math.sin(nx * 2 + Math.cos(ny * 2));
+      const v2 = Math.cos(ny * 3 - Math.sin(nx * 1.5 + 0.7));
+      const v3 = Math.sin((nx + ny) * 2) * 0.5;
+      const heat = Math.max(0, Math.min(1, (v1 + v2 + v3 + 2.5) / 5));
+      const bright = Math.pow(heat, 1.5);
+      const idx = (y * size + x) * 4;
+      d[idx] = clampByte(185 + bright * 70);
+      d[idx + 1] = clampByte(32 + bright * 188);
+      d[idx + 2] = clampByte(8 + Math.pow(bright, 2.2) * 84);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.needsUpdate = true;
+  return { texture, canvas };
+}
+
 export function getTileUVs(tileIndex: number): [number, number, number, number] {
   const col = tileIndex % ATLAS_COLS;
   const row = Math.floor(tileIndex / ATLAS_COLS);
@@ -1310,10 +2070,25 @@ function drawBlockIsoIcon(blockType: BlockType): string {
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
 
-  if (blockType === BlockType.TORCH) {
+  if (
+    blockType === BlockType.TORCH ||
+    blockType === BlockType.TALL_GRASS ||
+    blockType === BlockType.FERN ||
+    blockType === BlockType.WILDFLOWER ||
+    blockType === BlockType.DEAD_BUSH ||
+    blockType === BlockType.REEDS ||
+    blockType === BlockType.LILY_PAD ||
+    blockType === BlockType.KELP ||
+    blockType === BlockType.GLOW_FLORA ||
+    blockType === BlockType.GLOW_CAP ||
+    blockType === BlockType.ASH_SHRUB ||
+    blockType === BlockType.INFERNAL_FLOWER ||
+    blockType === BlockType.SULFUR_REED ||
+    blockType === BlockType.FROST_FERN
+  ) {
     const tx = (def.tiles.side % ATLAS_COLS) * RENDER_TILE_SIZE;
     const ty = Math.floor(def.tiles.side / ATLAS_COLS) * RENDER_TILE_SIZE;
-    ctx.drawImage(atlas, tx, ty, RENDER_TILE_SIZE, RENDER_TILE_SIZE, 4, 2, 24, 28);
+    ctx.drawImage(atlas, tx, ty, RENDER_TILE_SIZE, RENDER_TILE_SIZE, 3, 2, 26, 28);
     return canvas.toDataURL();
   }
 
@@ -1575,6 +2350,12 @@ function drawPixelItemIcon(item: string): string {
     px(6, 2, '#fde047', 4, 4);
     px(4, 5, main, 8, 7);
     px(5, 11, '#ef4444', 6, 3);
+  } else if (item === 'volcanic_igniter') {
+    px(3, 8, '#334155', 6, 6);
+    px(4, 9, '#94a3b8', 4, 4);
+    px(8, 6, '#f97316', 4, 4);
+    px(9, 3, '#a855f7', 4, 4);
+    px(10, 4, '#fde047', 2, 2);
   } else if (item === 'bone_meal') {
     px(4, 5, '#e2e8f0', 8, 8);
     px(5, 4, '#ffffff', 6, 4);

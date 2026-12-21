@@ -485,5 +485,19 @@ export function buildGearItems(): Record<string, ItemDefinition> {
     iconAccent: '#4ade80',
   };
 
+  map.volcanic_igniter = {
+    id: 'volcanic_igniter',
+    name: 'Volcanic Igniter',
+    category: 'special',
+    rarity: 'rare',
+    description: 'Strike inside a closed rectangular Obsidian frame to ignite a portal to the Inferno dimension.',
+    isBlock: false,
+    maxStack: 1,
+    maxDurability: 48,
+    specialAction: 'ignite_portal',
+    iconPrimary: '#f97316',
+    iconAccent: '#a855f7',
+  };
+
   return map;
 }

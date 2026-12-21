@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { BIOME_DEFS, BiomeWeatherKind } from './biomes';
 import { GRAPHICS_PRESETS } from './graphicsProfile';
-import { GraphicsQuality, WeatherMode } from './types';
+import { BiomeType, DimensionId, GraphicsQuality, WeatherMode } from './types';
 
 // Reusable colors/vectors to avoid GC in render loop
 const _skyColor = new THREE.Color();
@@ -38,6 +39,17 @@ const COLOR_UW_NIGHT = new THREE.Color('#062436');
 const COLOR_SUN_DAY = new THREE.Color('#fff3d1');
 const COLOR_SUN_DAWN = new THREE.Color('#ff984a');
 const COLOR_MOON_LIGHT = new THREE.Color('#8cb7f5');
+
+const _targetBiomeSky = new THREE.Color();
+const _targetBiomeZenith = new THREE.Color();
+const _targetBiomeFog = new THREE.Color();
+const COLOR_SAND_HAZE = new THREE.Color('#d7b179');
+const COLOR_ASH_HAZE = new THREE.Color('#5a3930');
+const COLOR_SNOW_STREAK = new THREE.Color('#f1f5f9');
+const COLOR_RAIN_STREAK = new THREE.Color('#add4f8');
+const COLOR_SAND_STREAK = new THREE.Color('#e8c488');
+const COLOR_ASH_STREAK = new THREE.Color('#f97316');
+const COLOR_LIGHTNING_FLASH = new THREE.Color('#dbeafe');
 
 function createRadialGlowTexture(innerHex: string, outerHex: string): THREE.CanvasTexture {
   const size = 128;
@@ -118,6 +130,23 @@ export class EnvironmentSystem {
   public currentSunDir = new THREE.Vector3(0.45, 0.82, -0.3).normalize();
   public currentSkyExposure = 1;
   public currentUnderwaterBlend = 0;
+
+  private biomeSkyColor = new THREE.Color('#7ecbff');
+  private biomeZenithColor = new THREE.Color('#2569d6');
+  private biomeFogColor = new THREE.Color('#8cd0ff');
+  private biomeFogScale = 1;
+  private biomeSunScale = 1;
+  private biomeAmbientBoost = 0;
+  private activeWeatherKind: BiomeWeatherKind = 'rain';
+  private lightningFlash = 0;
+  private lightningTimer = 8;
+  private dimension: DimensionId = 'overworld';
+  private voidCosmosGroup: THREE.Group;
+  private voidDustMesh: THREE.Points;
+  private voidDustMat: THREE.PointsMaterial;
+  private voidNebulaSprites: THREE.Sprite[] = [];
+  private voidPlanetMeshes: THREE.Mesh[] = [];
+  private voidTextures: THREE.CanvasTexture[] = [];
 
   constructor(
     scene: THREE.Scene,
@@ -214,6 +243,88 @@ export class EnvironmentSystem {
     });
     this.stars = new THREE.Points(starGeo, this.starMaterial);
     this.skyGroup.add(this.stars);
+
+    // Dark cosmic Void sky elements (subtle navy/violet nebulae, distant shadowed planets/moons, sparse cosmic dust)
+    this.voidCosmosGroup = new THREE.Group();
+    this.voidCosmosGroup.visible = false;
+    this.skyGroup.add(this.voidCosmosGroup);
+
+    const nebTexA = createRadialGlowTexture('rgba(76, 29, 149, 0.24)', 'rgba(30, 27, 75, 0.12)');
+    const nebTexB = createRadialGlowTexture('rgba(30, 58, 138, 0.2)', 'rgba(15, 23, 42, 0.08)');
+    this.voidTextures.push(nebTexA, nebTexB);
+    const nebDefs: Array<{ x: number; y: number; z: number; s: number; tex: THREE.CanvasTexture }> = [
+      { x: -18, y: 42, z: -138, s: 120, tex: nebTexA },
+      { x: 64, y: 28, z: -115, s: 96, tex: nebTexB },
+      { x: -86, y: 54, z: 72, s: 108, tex: nebTexA },
+      { x: 24, y: -36, z: -128, s: 112, tex: nebTexB },
+    ];
+    for (const nd of nebDefs) {
+      const mat = new THREE.SpriteMaterial({
+        map: nd.tex,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        opacity: 0.72,
+      });
+      const sp = new THREE.Sprite(mat);
+      sp.position.set(nd.x, nd.y, nd.z);
+      sp.scale.set(nd.s, nd.s * 0.72, 1);
+      this.voidCosmosGroup.add(sp);
+      this.voidNebulaSprites.push(sp);
+    }
+
+    // Distant shadowed planets & moons (low-poly silhouettes with faint navy-violet rim)
+    const planetDefs = [
+      { x: -95, y: 56, z: -135, r: 22, col: '#0b0c18', rim: '#3b2e66' },
+      { x: 108, y: 42, z: -112, r: 11, col: '#0e1324', rim: '#2e3f6e' },
+      { x: 46, y: 74, z: 124, r: 15, col: '#100c1e', rim: '#4c3575' },
+    ];
+    for (const pd of planetDefs) {
+      const geo = new THREE.SphereGeometry(pd.r, 14, 12);
+      const mat = new THREE.MeshBasicMaterial({ color: pd.col, fog: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pd.x, pd.y, pd.z);
+      this.voidCosmosGroup.add(mesh);
+      this.voidPlanetMeshes.push(mesh);
+
+      // Subtle back-lit crescent halo ring
+      const haloGeo = new THREE.RingGeometry(pd.r * 0.98, pd.r * 1.12, 24);
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: pd.rim,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.22,
+        fog: false,
+        depthWrite: false,
+      });
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.position.set(pd.x, pd.y, pd.z);
+      halo.lookAt(0, 0, 0);
+      this.voidCosmosGroup.add(halo);
+      this.voidPlanetMeshes.push(halo);
+    }
+
+    // Subtle floating cosmic ash/dust specks
+    const dustCount = isSoftwareGl ? 60 : 120;
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = (Math.random() - 0.5) * 90;
+      dustPos[i * 3 + 1] = (Math.random() - 0.5) * 55 + 58;
+      dustPos[i * 3 + 2] = (Math.random() - 0.5) * 90;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    this.voidDustMat = new THREE.PointsMaterial({
+      color: '#a78bfa',
+      size: 1.5,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0.45,
+      fog: true,
+    });
+    this.voidDustMesh = new THREE.Points(dustGeo, this.voidDustMat);
+    this.voidCosmosGroup.add(this.voidDustMesh);
 
     // 2-Layer Volumetric-Look Voxel Clouds
     const maxClouds = 48;
@@ -399,7 +510,39 @@ export class EnvironmentSystem {
     if (mode === 'rain') this.isRaining = true;
   }
 
+  public setDimension(dimension: DimensionId) {
+    this.dimension = dimension;
+    if (dimension === 'void') {
+      this.sunMesh.visible = false;
+      this.moonMesh.visible = false;
+      this.sunHalo.visible = false;
+      this.stars.visible = true;
+      this.cloudsLowMesh.visible = false;
+      this.cloudsHighMesh.visible = false;
+      this.voidCosmosGroup.visible = true;
+    } else if (dimension === 'inferno') {
+      this.sunMesh.visible = false;
+      this.moonMesh.visible = false;
+      this.sunHalo.visible = false;
+      this.stars.visible = false;
+      this.cloudsLowMesh.visible = true;
+      this.cloudsHighMesh.visible = this.cloudDetailEnabled;
+      this.voidCosmosGroup.visible = false;
+    } else {
+      const preset = GRAPHICS_PRESETS[this.quality];
+      this.sunMesh.visible = true;
+      this.moonMesh.visible = true;
+      this.sunHalo.visible = preset.skyGlow;
+      this.stars.visible = true;
+      this.cloudsLowMesh.visible = true;
+      this.cloudsHighMesh.visible = this.cloudDetailEnabled;
+      this.voidCosmosGroup.visible = false;
+    }
+  }
+
   public isNight(): boolean {
+    if (this.dimension === 'inferno') return false;
+    if (this.dimension === 'void') return true;
     return this.timeOfDay < 0.22 || this.timeOfDay > 0.78;
   }
 
@@ -418,10 +561,13 @@ export class EnvironmentSystem {
     advanceTime: boolean,
     skyExposureTarget = 1,
     underwaterTarget = 0,
-    heldLightActive = false
+    heldLightActive = false,
+    biome: BiomeType = 'Plains'
   ) {
     this.elapsedSec += dt;
     const preset = GRAPHICS_PRESETS[this.quality];
+    const bDef = BIOME_DEFS[biome] ?? BIOME_DEFS.Plains;
+    this.activeWeatherKind = bDef.weatherKind;
 
     // Smoothly damp sky-exposure (caves/indoors) and underwater submersion transitions
     const dampDt = dt > 0 ? dt : 1;
@@ -476,17 +622,64 @@ export class EnvironmentSystem {
     const duskFactor = Math.exp(-Math.pow((sunElev - 0.04) / 0.24, 2));
     this.currentDayFactor = dayFactor;
 
-    const baseDaySky = this.customSkyTint ?? COLOR_DAY_SKY;
-    _skyColor.copy(COLOR_NIGHT_SKY).lerp(baseDaySky, dayFactor);
-    _horizonGlow.copy(COLOR_DAWN_SKY).lerp(COLOR_DUSK_HORIZON, this.timeOfDay > 0.5 ? 0.58 : 0.0);
-    _skyColor.lerp(_horizonGlow, duskFactor * 0.76);
-    _zenithColor.copy(COLOR_NIGHT_ZENITH).lerp(COLOR_DAY_ZENITH, dayFactor);
-    _zenithColor.lerp(COLOR_DAWN_ZENITH, duskFactor * 0.58);
+    // Smoothly damp biome atmosphere palette so crossing borders never snaps abruptly
+    const atmLerp = dt > 0 ? 1 - Math.exp(-1.6 * dt) : 1;
+    _targetBiomeSky.set(bDef.skyColor);
+    _targetBiomeZenith.set(bDef.zenithColor);
+    _targetBiomeFog.set(bDef.fogColor);
+    this.biomeSkyColor.lerp(_targetBiomeSky, atmLerp);
+    this.biomeZenithColor.lerp(_targetBiomeZenith, atmLerp);
+    this.biomeFogColor.lerp(_targetBiomeFog, atmLerp);
+    this.biomeFogScale = THREE.MathUtils.damp(this.biomeFogScale, bDef.fogDensityScale, 1.8, dampDt);
+    this.biomeSunScale = THREE.MathUtils.damp(this.biomeSunScale, bDef.sunIntensityScale, 1.8, dampDt);
+    this.biomeAmbientBoost = THREE.MathUtils.damp(this.biomeAmbientBoost, bDef.ambientBoost, 1.8, dampDt);
+
+    const isInferno = this.dimension === 'inferno';
+    const isVoid = this.dimension === 'void';
+    const baseDaySky = this.customSkyTint ?? this.biomeSkyColor;
+    if (isVoid) {
+      // Near-black cosmic abyss sky with deep navy-violet horizon glow
+      _skyColor.set('#070614');
+      _zenithColor.set('#020208');
+    } else if (isInferno) {
+      // Open volcanic sky driven directly by the active Inferno biome palette (no Overworld day/night blue)
+      _skyColor.copy(this.biomeSkyColor);
+      _zenithColor.copy(this.biomeZenithColor);
+    } else {
+      _skyColor.copy(COLOR_NIGHT_SKY).lerp(baseDaySky, dayFactor);
+      _horizonGlow.copy(COLOR_DAWN_SKY).lerp(COLOR_DUSK_HORIZON, this.timeOfDay > 0.5 ? 0.58 : 0.0);
+      _skyColor.lerp(_horizonGlow, duskFactor * 0.76);
+      _zenithColor.copy(COLOR_NIGHT_ZENITH).lerp(this.biomeZenithColor, dayFactor);
+      _zenithColor.lerp(COLOR_DAWN_ZENITH, duskFactor * 0.58);
+    }
+
+    // Subtle lightning flash during thunder storms in Swamp/Ocean/etc.
+    if (this.isRaining && this.activeWeatherKind === 'thunder' && skyExp > 0.35 && uw < 0.25) {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 0.75;
+        this.lightningTimer = 7 + Math.random() * 14;
+      }
+    }
+    if (this.lightningFlash > 0.01) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
+      _skyColor.lerp(COLOR_LIGHTNING_FLASH, this.lightningFlash * 0.55);
+      _zenithColor.lerp(COLOR_LIGHTNING_FLASH, this.lightningFlash * 0.45);
+    }
 
     if (this.isRaining) {
-      const rainMix = 0.54 * dayFactor + 0.22;
-      _skyColor.lerp(COLOR_RAIN_SKY, rainMix);
-      _zenithColor.lerp(COLOR_RAIN_ZENITH, rainMix);
+      if (this.activeWeatherKind === 'sandstorm') {
+        const mix = 0.46 * dayFactor + 0.18;
+        _skyColor.lerp(COLOR_SAND_HAZE, mix);
+        _zenithColor.lerp(COLOR_SAND_HAZE, mix * 0.7);
+      } else if (this.activeWeatherKind === 'ash') {
+        _skyColor.lerp(COLOR_ASH_HAZE, 0.42);
+        _zenithColor.lerp(COLOR_ASH_HAZE, 0.48);
+      } else {
+        const rainMix = 0.5 * dayFactor + 0.2;
+        _skyColor.lerp(COLOR_RAIN_SKY, rainMix);
+        _zenithColor.lerp(COLOR_RAIN_ZENITH, rainMix);
+      }
     }
 
     // Export clean outdoor sky reflection color for water Fresnel shader before fog darkening
@@ -526,12 +719,18 @@ export class EnvironmentSystem {
     }
     this.skyDomeColorAttr.needsUpdate = true;
 
-    // Stars visible at night when clear and above water / outdoors
-    this.starMaterial.opacity = THREE.MathUtils.clamp(
-      (1 - dayFactor * 1.35) * (this.isRaining ? 0.14 : 0.96) * skyExp * (1 - uw),
-      0,
-      1
-    );
+    // Stars visible at night or faintly throughout THE VOID
+    this.starMaterial.opacity = isVoid
+      ? 0.58
+      : THREE.MathUtils.clamp(
+          (1 - dayFactor * 1.35) * (this.isRaining ? 0.14 : 0.96) * skyExp * (1 - uw),
+          0,
+          1
+        );
+    if (isVoid) {
+      this.voidDustMesh.rotation.y += dt * 0.015;
+      this.voidDustMesh.position.y = Math.sin(this.elapsedSec * 0.25) * 2.5;
+    }
 
     // Directional light follows sun by day, moon gently by night
     const isDayLight = sunElev > -0.08;
@@ -555,7 +754,11 @@ export class EnvironmentSystem {
       if (uw > 0.01) _sunColor.lerp(_underwaterSunTint, uw * 0.78);
       this.sunLight.color.copy(_sunColor);
       this.currentSunColor.copy(_sunColor);
-      const baseSunInt = (0.44 + dayFactor * 1.38) * (this.isRaining ? 0.56 : 1.0);
+      const baseSunInt =
+        (0.44 + dayFactor * 1.38) *
+        this.biomeSunScale *
+        (this.isRaining ? 0.58 : 1.0) +
+        this.lightningFlash * 0.85;
       // Smoothly attenuate direct sunlight indoors & underground so roofs & caves feel real
       const enclosedScale = 0.06 + skyExp * 0.94;
       this.sunLight.intensity = baseSunInt * enclosedScale * (1 - uw * 0.36) * sunCaustic;
@@ -565,12 +768,30 @@ export class EnvironmentSystem {
       this.sunLight.color.copy(_sunColor);
       this.currentSunColor.copy(_sunColor);
       const enclosedScale = 0.08 + skyExp * 0.92;
-      this.sunLight.intensity = 0.42 * enclosedScale * (1 - uw * 0.32);
+      this.sunLight.intensity = (0.42 + this.lightningFlash * 0.65) * enclosedScale * (1 - uw * 0.32);
+    }
+
+    if (isVoid) {
+      // Subtle cool violet-indigo cosmic rim light preserving dramatic dark silhouettes
+      this.sunLight.color.set('#818cf8');
+      this.currentSunColor.copy(this.sunLight.color);
+      this.sunLight.intensity = 0.52 * (0.35 + skyExp * 0.65);
+    } else if (isInferno) {
+      // Dramatic warm directional glow slicing across volcanic peaks while keeping silhouettes crisp
+      this.sunLight.color.copy(this.biomeSkyColor).lerp(COLOR_SUN_DAWN, 0.45);
+      this.currentSunColor.copy(this.sunLight.color);
+      this.sunLight.intensity = (0.72 + this.biomeSunScale * 0.35) * (0.28 + skyExp * 0.72);
     }
 
     // Hemisphere ambient fill: Warm sunlit bounce outdoors <-> Balanced moody dark in caves <-> Aqua underwater
-    _hemiSky.copy(_skyColor).offsetHSL(0, -0.06, 0.17);
-    _hemiGround.copy(_warmBounceGround).lerp(_nightGround, 1 - dayFactor);
+    _hemiSky.copy(_skyColor).offsetHSL(0, -0.06, isInferno ? 0.12 : 0.17);
+    _hemiGround.copy(_warmBounceGround).lerp(_nightGround, isInferno ? 0.55 : 1 - dayFactor);
+    if (isVoid) {
+      _hemiSky.set('#312e81');
+      _hemiGround.set('#140f24');
+    } else if (isInferno) {
+      _hemiGround.lerp(this.biomeFogColor, 0.45);
+    }
 
     // Blend smoothly toward balanced moody cavern ambient inside enclosed spaces/caves
     const caveBlend = 1 - skyExp;
@@ -584,9 +805,14 @@ export class EnvironmentSystem {
 
     this.hemiLight.color.copy(_hemiSky);
     this.hemiLight.groundColor.copy(_hemiGround);
-    const outdoorHemi = (0.36 + dayFactor * 0.56) * (this.isRaining ? 0.82 : 1.0);
+    const outdoorHemi = isVoid
+      ? 0.56
+      : isInferno
+        ? Math.max(0.54, 0.62 + this.biomeAmbientBoost * 1.1)
+        : Math.max(0.28, 0.36 + dayFactor * 0.56 + this.biomeAmbientBoost) *
+          (this.isRaining ? 0.82 : 1.0);
     // Cave floor stays readable (~0.42 moody dark) so warm torches pop dramatically without pitch-black misery
-    const caveHemi = 0.42;
+    const caveHemi = isVoid ? 0.34 : 0.42;
     const blendedHemi = THREE.MathUtils.lerp(caveHemi, outdoorHemi, skyExp);
     this.hemiLight.intensity =
       THREE.MathUtils.lerp(blendedHemi, blendedHemi * 0.86 + 0.14, uw) * sunCaustic;
@@ -601,33 +827,57 @@ export class EnvironmentSystem {
       _skyColor.lerp(_underwaterFogColor, uw);
     }
 
+    // Blend biome fog color gently outdoors
+    if (skyExp > 0.2 && uw < 0.5) {
+      _skyColor.lerp(this.biomeFogColor, 0.28 * dayFactor * skyExp * (1 - uw));
+    }
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.copy(_skyColor);
     }
     this.fog.color.copy(_skyColor);
 
-    const baseNear = preset.fogFar * 0.44;
-    const baseFar = preset.fogFar;
+    const weatherFogScale =
+      this.isRaining && (this.activeWeatherKind === 'sandstorm' || this.activeWeatherKind === 'mist')
+        ? 0.68
+        : this.isRaining
+          ? 0.86
+          : 1.0;
+    const biomeFar = preset.fogFar * this.biomeFogScale * weatherFogScale;
+    const baseNear = biomeFar * 0.42;
+    const baseFar = biomeFar;
     const caveNear = THREE.MathUtils.lerp(8, baseNear, skyExp);
-    const caveFar = THREE.MathUtils.lerp(Math.min(40, baseFar * 0.58), baseFar, skyExp);
-    const uwNear = 1.6;
-    const uwFar = this.quality === 'ultra' ? 28 : this.quality === 'high' ? 25 : this.quality === 'medium' ? 21 : 17;
-    this.fog.near = THREE.MathUtils.lerp(caveNear, uwNear, uw);
-    this.fog.far = THREE.MathUtils.lerp(caveFar, uwFar, uw);
+    const caveFar = THREE.MathUtils.lerp(Math.min(40, preset.fogFar * 0.58), baseFar, skyExp);
+    if (isVoid) {
+      // Cosmic sightline fog lets the distant Guardian Island silhouette loom darkly across the abyss
+      this.fog.near = 68;
+      this.fog.far = Math.max(245, preset.fogFar * 2.2);
+    } else {
+      const uwNear = 1.6;
+      const uwFar = this.quality === 'ultra' ? 28 : this.quality === 'high' ? 25 : this.quality === 'medium' ? 21 : 17;
+      this.fog.near = THREE.MathUtils.lerp(caveNear, uwNear, uw);
+      this.fog.far = THREE.MathUtils.lerp(caveFar, uwFar, uw);
+    }
 
-    // Drift 2-layer sunlit clouds around player (fade gently when underwater)
+    // Drift 2-layer sunlit / volcanic ash clouds around player
     const cloudFade = 1 - uw * 0.92;
     const cloudLowMat = this.cloudsLowMesh.material as THREE.MeshLambertMaterial;
     const cloudHighMat = this.cloudsHighMesh.material as THREE.MeshLambertMaterial;
-    cloudLowMat.color.set('#fffdf6').lerp(_horizonGlow, duskFactor * 0.46);
-    cloudLowMat.color.lerp(new THREE.Color('#2d3a50'), (1 - dayFactor) * 0.8);
-    cloudLowMat.opacity = 0.9 * cloudFade;
-    cloudHighMat.color.set('#ffffff').lerp(_horizonGlow, duskFactor * 0.54);
-    cloudHighMat.color.lerp(new THREE.Color('#3b4c68'), (1 - dayFactor) * 0.76);
-    cloudHighMat.opacity = 0.64 * cloudFade;
-    if (this.isRaining) {
-      cloudLowMat.color.lerp(new THREE.Color('#64748b'), 0.58);
-      cloudHighMat.color.lerp(new THREE.Color('#475569'), 0.58);
+    if (isInferno) {
+      cloudLowMat.color.set('#3d2c28').lerp(this.biomeSkyColor, 0.36);
+      cloudLowMat.opacity = 0.78 * cloudFade;
+      cloudHighMat.color.set('#281c1a').lerp(this.biomeZenithColor, 0.34);
+      cloudHighMat.opacity = 0.58 * cloudFade;
+    } else {
+      cloudLowMat.color.set('#fffdf6').lerp(_horizonGlow, duskFactor * 0.46);
+      cloudLowMat.color.lerp(new THREE.Color('#2d3a50'), (1 - dayFactor) * 0.8);
+      cloudLowMat.opacity = 0.9 * cloudFade;
+      cloudHighMat.color.set('#ffffff').lerp(_horizonGlow, duskFactor * 0.54);
+      cloudHighMat.color.lerp(new THREE.Color('#3b4c68'), (1 - dayFactor) * 0.76);
+      cloudHighMat.opacity = 0.64 * cloudFade;
+      if (this.isRaining) {
+        cloudLowMat.color.lerp(new THREE.Color('#64748b'), 0.58);
+        cloudHighMat.color.lerp(new THREE.Color('#475569'), 0.58);
+      }
     }
 
     const lowCount = this.cloudsLowMesh.count;
@@ -656,48 +906,92 @@ export class EnvironmentSystem {
       this.cloudsHighMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // Rain streaks visible only outdoors & above water
-    this.rainMesh.visible = this.isRaining && skyExp > 0.35 && uw < 0.25;
-    if (this.rainMesh.visible) {
+    // Pooled biome weather streaks: Rain/Thunder, Snowflakes, Horizontal Sandstorm, or Rising Volcanic Ash
+    const showPrecip =
+      (this.isRaining || this.activeWeatherKind === 'ash') && skyExp > 0.35 && uw < 0.25;
+    this.rainMesh.visible = showPrecip;
+    if (showPrecip) {
       this.rainMesh.position.set(playerPos.x, playerPos.y - 4, playerPos.z);
+      const rainMat = this.rainMesh.material as THREE.LineBasicMaterial;
+      const wKind = this.activeWeatherKind;
+      if (wKind === 'snow') {
+        rainMat.color.copy(COLOR_SNOW_STREAK);
+        rainMat.opacity = 0.72;
+      } else if (wKind === 'sandstorm') {
+        rainMat.color.copy(COLOR_SAND_STREAK);
+        rainMat.opacity = 0.6;
+      } else if (wKind === 'ash') {
+        rainMat.color.copy(COLOR_ASH_STREAK);
+        rainMat.opacity = this.isRaining ? 0.55 : 0.36;
+      } else {
+        rainMat.color.copy(COLOR_RAIN_STREAK);
+        rainMat.opacity = wKind === 'thunder' ? 0.68 : 0.56;
+      }
       const posAttr = this.rainMesh.geometry.attributes.position as THREE.BufferAttribute;
       const arr = posAttr.array as Float32Array;
-      const fallSpeed = 24 * dt;
+      const fallSpeed =
+        wKind === 'snow' ? 4.2 * dt : wKind === 'sandstorm' ? 3.5 * dt : wKind === 'ash' ? -2.8 * dt : 24 * dt;
+      const windX =
+        wKind === 'sandstorm' ? 22 * dt : wKind === 'snow' ? Math.sin(this.elapsedSec * 0.9) * 1.4 * dt : 0;
+      const dxStreak = wKind === 'sandstorm' ? -1.4 : wKind === 'snow' ? -0.14 : -0.09;
+      const dyStreak = wKind === 'sandstorm' ? -0.08 : wKind === 'snow' ? -0.16 : wKind === 'ash' ? 0.22 : -0.9;
       for (let i = 0; i < this.activeRainCount; i++) {
         const idx = i * 6;
+        let x = arr[idx] + windX;
         let y = arr[idx + 1] - fallSpeed;
-        if (y < -4) {
-          y = 20 + Math.random() * 4;
-          const rx = (Math.random() - 0.5) * 34;
+        if (y < -4 || y > 24 || x > 17 || x < -17) {
+          y = wKind === 'ash' ? -3 + Math.random() * 5 : 20 + Math.random() * 4;
+          x = (Math.random() - 0.5) * 34;
           const rz = (Math.random() - 0.5) * 34;
-          arr[idx] = rx;
           arr[idx + 2] = rz;
-          arr[idx + 3] = rx - 0.09;
           arr[idx + 5] = rz;
         }
+        arr[idx] = x;
         arr[idx + 1] = y;
-        arr[idx + 4] = y - 0.9;
+        arr[idx + 3] = x + dxStreak;
+        arr[idx + 4] = y + dyStreak;
       }
       posAttr.needsUpdate = true;
     }
 
-    // Ambient floating fireflies at dusk/night or sunlit pollen specks on High/Ultra
-    const showFf = !this.isRaining && uw < 0.2 && (preset.ambientParticles || this.forceFireflies);
+    // Ambient floating fireflies, swamp mist glow, sunlit pollen specks, or rising volcano embers
+    const showBiomeParticles = Boolean(bDef.hasMistParticles || bDef.hasEmberParticles);
+    const showFf =
+      (!this.isRaining || showBiomeParticles) &&
+      uw < 0.2 &&
+      (preset.ambientParticles || this.forceFireflies || showBiomeParticles);
     this.fireflyMesh.visible = showFf;
     if (showFf) {
       this.fireflyMesh.position.set(playerPos.x, playerPos.y + 1, playerPos.z);
-      this.fireflyMat.color.set(
-        dayFactor < 0.55 || caveBlend > 0.45 || this.forceFireflies ? '#fde047' : '#fffbeb'
-      );
-      this.fireflyMat.opacity =
-        (dayFactor < 0.55 || caveBlend > 0.45 || this.forceFireflies ? 0.72 : 0.34) *
-        (0.8 + Math.sin(this.elapsedSec * 2.4) * 0.2);
+      if (biome === 'Frozen Inferno') {
+        this.fireflyMat.color.set('#bae6fd');
+        this.fireflyMat.opacity = 0.76 * (0.8 + Math.sin(this.elapsedSec * 2.5) * 0.2);
+      } else if (biome === 'Sulfur Marshes') {
+        this.fireflyMat.color.set('#fde047');
+        this.fireflyMat.opacity = 0.58 * (0.78 + Math.sin(this.elapsedSec * 2.1) * 0.22);
+      } else if (bDef.hasEmberParticles) {
+        this.fireflyMat.color.set('#fb923c');
+        this.fireflyMat.opacity = 0.78 * (0.78 + Math.sin(this.elapsedSec * 3.1) * 0.22);
+      } else if (bDef.hasMistParticles) {
+        this.fireflyMat.color.set('#bbf7d0');
+        this.fireflyMat.opacity = 0.48 * (0.8 + Math.sin(this.elapsedSec * 1.9) * 0.2);
+      } else {
+        this.fireflyMat.color.set(
+          dayFactor < 0.55 || caveBlend > 0.45 || this.forceFireflies ? '#fde047' : '#fffbeb'
+        );
+        this.fireflyMat.opacity =
+          (dayFactor < 0.55 || caveBlend > 0.45 || this.forceFireflies ? 0.72 : 0.34) *
+          (0.8 + Math.sin(this.elapsedSec * 2.4) * 0.2);
+      }
       const attr = this.fireflyMesh.geometry.attributes.position as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
       for (let i = 0; i < this.fireflyCount; i++) {
         const p = this.fireflyPhases[i];
         arr[i * 3] += Math.sin(this.elapsedSec * 0.4 + p) * dt * 0.45;
-        arr[i * 3 + 1] += Math.cos(this.elapsedSec * 0.7 + p * 1.3) * dt * 0.28;
+        arr[i * 3 + 1] +=
+          bDef.hasEmberParticles
+            ? dt * (1.2 + Math.sin(p) * 0.4)
+            : Math.cos(this.elapsedSec * 0.7 + p * 1.3) * dt * 0.28;
         arr[i * 3 + 2] += Math.cos(this.elapsedSec * 0.35 + p) * dt * 0.45;
         if (arr[i * 3 + 1] > 7) arr[i * 3 + 1] = -3;
         if (arr[i * 3 + 1] < -4) arr[i * 3 + 1] = 6;
@@ -780,5 +1074,17 @@ export class EnvironmentSystem {
     (this.rainMesh.material as THREE.Material).dispose();
     this.fireflyMesh.geometry.dispose();
     this.fireflyMat.dispose();
+    for (const sp of this.voidNebulaSprites) {
+      sp.material.dispose();
+    }
+    for (const m of this.voidPlanetMeshes) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
+    for (const t of this.voidTextures) {
+      t.dispose();
+    }
+    this.voidDustMesh.geometry.dispose();
+    this.voidDustMat.dispose();
   }
 }

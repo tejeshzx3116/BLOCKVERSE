@@ -30,7 +30,12 @@ export const ITEM_DEFS: Record<string, ItemDefinition> = {
 // Auto-register all placeable blocks into unified ITEM_DEFS
 for (const key of Object.keys(BLOCK_DEFS)) {
   const b = BLOCK_DEFS[Number(key) as BlockType];
-  if (b.id !== BlockType.AIR && b.id !== BlockType.WATER && b.id !== BlockType.BEDROCK) {
+  if (
+    b.id !== BlockType.AIR &&
+    b.id !== BlockType.WATER &&
+    b.id !== BlockType.LAVA &&
+    b.id !== BlockType.BEDROCK
+  ) {
     ITEM_DEFS[String(b.id)] = {
       id: b.id,
       name: b.name,

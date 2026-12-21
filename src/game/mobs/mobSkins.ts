@@ -722,6 +722,327 @@ export function getPaletteForMob(species: MobSpeciesId, variant: string): MobPal
         eyePupil: '#f97316',
         emissive: '#ea580c',
       };
+    case 'camel':
+      return {
+        body: '#d8b67b',
+        bodyAlt: '#ba9457',
+        head: '#e0be83',
+        snout: '#c7a46c',
+        legs: '#b18c52',
+        accent: '#8d6e3a',
+        eye: '#fefce8',
+        eyePupil: '#1c1917',
+      };
+    case 'zebra':
+      return {
+        body: '#f1f5f9',
+        bodyAlt: '#1e293b',
+        head: '#f1f5f9',
+        snout: '#334155',
+        legs: '#cbd5e1',
+        accent: '#0f172a',
+        eye: '#ffffff',
+        eyePupil: '#0f172a',
+      };
+    case 'deer':
+      return {
+        body: '#9c683d',
+        bodyAlt: '#7e502a',
+        head: '#a87244',
+        snout: '#f2e8dc',
+        legs: '#6e4523',
+        accent: '#e6dccf',
+        eye: '#fefce8',
+        eyePupil: '#1c1917',
+      };
+    case 'grizzly_bear':
+      return {
+        body: '#6a4429',
+        bodyAlt: '#4a2d18',
+        head: '#754c2e',
+        snout: '#a37b5a',
+        legs: '#462a16',
+        accent: '#361f0f',
+        eye: '#f8fafc',
+        eyePupil: '#1c1917',
+      };
+    case 'jungle_bird':
+      return {
+        body: '#e11d48',
+        bodyAlt: '#0284c7',
+        head: '#f43f5e',
+        snout: '#facc15',
+        legs: '#d97706',
+        accent: '#16a34a',
+        eye: '#ffffff',
+        eyePupil: '#0f172a',
+      };
+    case 'snow_owl':
+      return {
+        body: '#eef4f8',
+        bodyAlt: '#cbd5e1',
+        head: '#f8fafc',
+        snout: '#475569',
+        legs: '#94a3b8',
+        accent: '#64748b',
+        eye: '#facc15',
+        eyePupil: '#0f172a',
+      };
+    case 'ocelot':
+      return {
+        body: '#eab308',
+        bodyAlt: '#a16207',
+        head: '#facc15',
+        snout: '#fef3c7',
+        legs: '#ca8a04',
+        accent: '#422006',
+        eye: '#84cc16',
+        eyePupil: '#14532d',
+      };
+    case 'swamp_frog':
+      return {
+        body: '#52803a',
+        bodyAlt: '#3b5e28',
+        head: '#609445',
+        snout: '#d9c55b',
+        legs: '#3b5e28',
+        accent: '#a3b848',
+        eye: '#fef08a',
+        eyePupil: '#14532d',
+      };
+    case 'crab':
+      return {
+        body: '#ea580c',
+        bodyAlt: '#c2410c',
+        head: '#f97316',
+        snout: '#fed7aa',
+        legs: '#9a3412',
+        accent: '#fdba74',
+        eye: '#1c1917',
+        eyePupil: '#000000',
+      };
+    case 'cinder_hound':
+      return {
+        body: '#292524',
+        bodyAlt: '#1c1917',
+        head: '#3b3330',
+        snout: '#57463e',
+        legs: '#1f1b19',
+        accent: '#f97316',
+        eye: '#fb923c',
+        eyePupil: '#fef08a',
+        emissive: '#ea580c',
+      };
+    case 'cinder_strider':
+      return {
+        body: '#3b2926',
+        bodyAlt: '#241715',
+        head: '#4f3530',
+        snout: '#2b1b18',
+        legs: '#291a17',
+        accent: '#fb923c',
+        eye: '#fef08a',
+        eyePupil: '#ea580c',
+        emissive: '#f97316',
+      };
+    case 'ash_wraith':
+      return {
+        body: '#27272a',
+        bodyAlt: '#18181b',
+        head: '#3f3f46',
+        snout: '#18181b',
+        legs: '#18181b',
+        accent: '#cbd5e1',
+        eye: '#e0f2fe',
+        eyePupil: '#f97316',
+        emissive: '#94a3b8',
+      };
+    case 'ember_stalker':
+      return {
+        body: '#4c1d18',
+        bodyAlt: '#2b100d',
+        head: '#63241d',
+        snout: '#2e120f',
+        legs: '#351411',
+        accent: '#f59e0b',
+        eye: '#fde047',
+        eyePupil: '#ea580c',
+        emissive: '#f59e0b',
+      };
+    case 'sulfur_hopper':
+      return {
+        body: '#a16207',
+        bodyAlt: '#713f12',
+        head: '#ca8a04',
+        snout: '#eab308',
+        legs: '#5c3410',
+        accent: '#fef08a',
+        eye: '#ecfccb',
+        eyePupil: '#365314',
+        emissive: '#ca8a04',
+      };
+    case 'crimson_crawler':
+      return {
+        body: '#500724',
+        bodyAlt: '#3b071c',
+        head: '#701a3a',
+        snout: '#1f0711',
+        legs: '#2d0615',
+        accent: '#fb7185',
+        eye: '#fda4af',
+        eyePupil: '#ffe4e6',
+        emissive: '#e11d48',
+      };
+    case 'abyssal_ray':
+      return {
+        body: '#171530',
+        bodyAlt: '#0e0c20',
+        head: '#23204a',
+        snout: '#121029',
+        legs: '#0d0b1e',
+        accent: '#38bdf8',
+        eye: '#7dd3fc',
+        eyePupil: '#e0f2fe',
+        emissive: '#0ea5e9',
+      };
+    case 'frostbound_warden':
+      return {
+        body: '#1e3a5f',
+        bodyAlt: '#172554',
+        head: '#2d4f7c',
+        snout: '#0f172a',
+        legs: '#142642',
+        accent: '#7dd3fc',
+        eye: '#e0f2fe',
+        eyePupil: '#38bdf8',
+        emissive: '#38bdf8',
+      };
+    case 'flarex':
+      return {
+        body: '#9a3412',
+        bodyAlt: '#431407',
+        head: '#f59e0b',
+        snout: '#fef08a',
+        legs: '#7c2d12',
+        accent: '#fde047',
+        eye: '#fef9c3',
+        eyePupil: '#ea580c',
+        emissive: '#fb923c',
+      };
+    case 'varkun':
+      return {
+        body: '#7c2d12',
+        bodyAlt: '#451a03',
+        head: '#c27b52',
+        snout: '#e6b28d',
+        legs: '#5c2614',
+        accent: '#eab308',
+        eye: '#fef9c3',
+        eyePupil: '#18181b',
+      };
+    case 'kumbaron':
+      return {
+        body: '#271717',
+        bodyAlt: '#1c1917',
+        head: '#9c5c3b',
+        snout: '#d6a485',
+        legs: '#3b1d1d',
+        accent: '#f59e0b',
+        eye: '#fde047',
+        eyePupil: '#7f1d1d',
+      };
+    case 'kratos':
+      return {
+        body: '#1c1917',
+        bodyAlt: '#09090b',
+        head: '#292524',
+        snout: '#0c0a09',
+        legs: '#18181b',
+        accent: '#f97316',
+        eye: '#fb923c',
+        eyePupil: '#fef08a',
+        emissive: '#f97316',
+      };
+    case 'ghast':
+      return {
+        body: '#e5e7eb',
+        bodyAlt: '#cbd5e1',
+        head: '#f1f5f9',
+        snout: '#64748b',
+        legs: '#cbd5e1',
+        accent: '#991b1b',
+        eye: '#18181b',
+        eyePupil: '#ef4444',
+      };
+    case 'boarox':
+      return {
+        body: '#6b3420',
+        bodyAlt: '#3f1d12',
+        head: '#7f3e26',
+        snout: '#c98874',
+        legs: '#3f2017',
+        accent: '#f5d0c5',
+        eye: '#fef08a',
+        eyePupil: '#1c1917',
+      };
+    case 'ashwalker':
+      return {
+        body: '#6d2e2e',
+        bodyAlt: '#3f1d1d',
+        head: '#8c3b3b',
+        snout: '#b45353',
+        legs: '#453737',
+        accent: '#fb923c',
+        eye: '#fed7aa',
+        eyePupil: '#1c1917',
+      };
+    case 'gravemaw':
+      return {
+        body: '#6d4b3f',
+        bodyAlt: '#4a3128',
+        head: '#8a5a4e',
+        snout: '#4d7c0f',
+        legs: '#4f3a34',
+        accent: '#84cc16',
+        eye: '#bef264',
+        eyePupil: '#1a2e05',
+      };
+    case 'endermen':
+      return {
+        body: '#111114',
+        bodyAlt: '#09090b',
+        head: '#18181c',
+        snout: '#09090b',
+        legs: '#0d0d10',
+        accent: '#c084fc',
+        eye: '#e879f9',
+        eyePupil: '#a855f7',
+        emissive: '#c084fc',
+      };
+    case 'meglarox':
+      return {
+        body: '#3f6212',
+        bodyAlt: '#1a2e05',
+        head: '#4d7c0f',
+        snout: '#a3e635',
+        legs: '#2c4011',
+        accent: '#d9f99d',
+        eye: '#fef08a',
+        eyePupil: '#365314',
+        emissive: '#a3e635',
+      };
+    case 'dracula':
+      return {
+        body: '#18181b',
+        bodyAlt: '#09090b',
+        head: '#27272a',
+        snout: '#450a0a',
+        legs: '#111113',
+        accent: '#dc2626',
+        eye: '#ff3b3b',
+        eyePupil: '#fef08a',
+        emissive: '#ef4444',
+      };
   }
 }
 
@@ -1045,6 +1366,142 @@ export function getMobFaceTexture(
       return;
     }
 
+    if (species === 'flarex') {
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(2, 6, 4, 3);
+      ctx.fillRect(10, 6, 4, 3);
+      ctx.fillStyle = '#9a3412';
+      ctx.fillRect(0, 0, 16, 3);
+      ctx.fillRect(5, 11, 6, 2);
+      return;
+    }
+
+    if (species === 'varkun' || species === 'kumbaron') {
+      ctx.fillStyle = pal.bodyAlt;
+      ctx.fillRect(0, 0, 16, 3);
+      ctx.fillStyle = species === 'kumbaron' ? '#fde047' : '#fef9c3';
+      ctx.fillRect(3, 6, 2, 2);
+      ctx.fillRect(11, 6, 2, 2);
+      ctx.fillStyle = pal.snout;
+      ctx.fillRect(4, 9, 8, 5);
+      ctx.fillStyle = '#fefce8';
+      ctx.fillRect(3, 10, 2, 4);
+      ctx.fillRect(11, 10, 2, 4);
+      if (species === 'kumbaron') {
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(0, 2, 16, 2);
+        ctx.fillRect(7, 0, 2, 6);
+      }
+      return;
+    }
+
+    if (species === 'kratos') {
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(2, 5, 4, 3);
+      ctx.fillRect(10, 5, 4, 3);
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(3, 6, 2, 2);
+      ctx.fillRect(11, 6, 2, 2);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(7, 9, 2, 2);
+      ctx.fillRect(4, 12, 8, 2);
+      return;
+    }
+
+    if (species === 'ghast') {
+      const open = state === 'angry';
+      ctx.fillStyle = '#18181b';
+      ctx.fillRect(2, 5, 4, open ? 3 : 2);
+      ctx.fillRect(10, 5, 4, open ? 3 : 2);
+      if (open) {
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(3, 6, 2, 1);
+        ctx.fillRect(11, 6, 2, 1);
+      }
+      ctx.fillStyle = open ? '#7f1d1d' : '#475569';
+      ctx.fillRect(5, 10, 6, open ? 4 : 2);
+      return;
+    }
+
+    if (species === 'boarox') {
+      ctx.fillStyle = pal.bodyAlt;
+      ctx.fillRect(0, 0, 16, 3);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(2, 6, 3, 2);
+      ctx.fillRect(11, 6, 3, 2);
+      ctx.fillStyle = pal.snout;
+      ctx.fillRect(4, 9, 8, 5);
+      ctx.fillStyle = '#f5d0c5';
+      ctx.fillRect(2, 10, 2, 5);
+      ctx.fillRect(12, 10, 2, 5);
+      return;
+    }
+
+    if (species === 'ashwalker') {
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(2, 7, 3, 2);
+      ctx.fillRect(11, 7, 3, 2);
+      ctx.fillStyle = '#fed7aa';
+      ctx.fillRect(3, 7, 1, 1);
+      ctx.fillRect(12, 7, 1, 1);
+      ctx.fillStyle = '#3f1d1d';
+      ctx.fillRect(5, 11, 6, 2);
+      return;
+    }
+
+    if (species === 'gravemaw') {
+      ctx.fillStyle = '#4d7c0f';
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillRect(9, 4, 7, 5);
+      ctx.fillStyle = '#bef264';
+      ctx.fillRect(3, 6, 2, 2);
+      ctx.fillRect(11, 6, 2, 2);
+      ctx.fillStyle = '#fefce8';
+      ctx.fillRect(10, 10, 2, 3);
+      return;
+    }
+
+    if (species === 'endermen') {
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = '#e879f9';
+      ctx.fillRect(1, 7, 5, 2);
+      ctx.fillRect(10, 7, 5, 2);
+      ctx.fillStyle = '#f5d0fe';
+      ctx.fillRect(3, 7, 2, 2);
+      ctx.fillRect(11, 7, 2, 2);
+      if (state === 'angry') {
+        ctx.fillStyle = '#a21caf';
+        ctx.fillRect(4, 11, 8, 4);
+      }
+      return;
+    }
+
+    if (species === 'meglarox') {
+      ctx.fillStyle = '#1a2e05';
+      ctx.fillRect(0, 0, 16, 3);
+      ctx.fillStyle = '#d9f99d';
+      ctx.fillRect(2, 5, 4, 2);
+      ctx.fillRect(10, 5, 4, 2);
+      ctx.fillStyle = '#a3e635';
+      ctx.fillRect(4, 10, 8, 3);
+      return;
+    }
+
+    if (species === 'dracula') {
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(1, 5, 5, 3);
+      ctx.fillRect(10, 5, 5, 3);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(3, 6, 2, 1);
+      ctx.fillRect(11, 6, 2, 1);
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(3, 11, 10, 3);
+      return;
+    }
+
     // Default crisp animal face (Horse, Chicken, Rabbit, Polar Bear)
     ctx.fillStyle = pal.eye;
     ctx.fillRect(2, 6, 3, 3);
@@ -1171,6 +1628,115 @@ export function getMobBodyTexture(
       ctx.fillStyle = '#facc15';
       ctx.fillRect(3, 5, 4, 1);
       ctx.fillRect(9, 11, 5, 1);
+    } else if (species === 'zebra') {
+      ctx.fillStyle = '#18181b';
+      for (let x = 1; x < 16; x += 4) {
+        ctx.fillRect(x, 0, 2, 16);
+      }
+    } else if (species === 'deer') {
+      ctx.fillStyle = '#f2e8dc';
+      ctx.fillRect(2, 3, 2, 2);
+      ctx.fillRect(8, 2, 2, 2);
+      ctx.fillRect(12, 5, 2, 2);
+      ctx.fillRect(5, 8, 2, 2);
+      ctx.fillRect(10, 10, 2, 2);
+    } else if (species === 'ocelot') {
+      ctx.fillStyle = '#422006';
+      ctx.fillRect(2, 2, 2, 2);
+      ctx.fillRect(9, 3, 3, 2);
+      ctx.fillRect(4, 8, 2, 2);
+      ctx.fillRect(11, 9, 2, 3);
+      ctx.fillRect(2, 12, 3, 2);
+    } else if (species === 'jungle_bird') {
+      ctx.fillStyle = '#0284c7';
+      ctx.fillRect(0, 9, 16, 4);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(0, 6, 16, 3);
+    } else if (species === 'snow_owl') {
+      ctx.fillStyle = '#64748b';
+      for (let i = 0; i < 10; i++) {
+        ctx.fillRect((i * 5 + 1) % 14, (i * 3 + 2) % 14, 2, 1);
+      }
+    } else if (species === 'cinder_hound') {
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(2, 4, 2, 5);
+      ctx.fillRect(10, 6, 3, 2);
+      ctx.fillRect(6, 11, 4, 2);
+    } else if (species === 'cinder_strider') {
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(2, 3, 12, 1);
+      ctx.fillRect(4, 8, 8, 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(6, 8, 3, 1);
+    } else if (species === 'ember_stalker') {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(1, 2, 3, 2);
+      ctx.fillRect(8, 5, 4, 2);
+      ctx.fillRect(3, 11, 5, 2);
+    } else if (species === 'sulfur_hopper') {
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(3, 3, 3, 3);
+      ctx.fillRect(10, 6, 3, 3);
+      ctx.fillRect(5, 11, 2, 2);
+    } else if (species === 'crimson_crawler') {
+      ctx.fillStyle = '#fb7185';
+      ctx.fillRect(2, 4, 3, 3);
+      ctx.fillRect(9, 2, 3, 4);
+      ctx.fillRect(6, 10, 4, 3);
+    } else if (species === 'abyssal_ray') {
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(1, 6, 14, 1);
+      ctx.fillRect(3, 11, 2, 2);
+      ctx.fillRect(11, 11, 2, 2);
+    } else if (species === 'frostbound_warden') {
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(3, 2, 10, 2);
+      ctx.fillRect(6, 6, 4, 4);
+      ctx.fillRect(2, 12, 12, 1);
+    } else if (species === 'flarex') {
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(2, 3, 12, 2);
+      ctx.fillRect(4, 9, 8, 3);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(6, 9, 4, 2);
+    } else if (species === 'varkun' || species === 'kumbaron') {
+      ctx.fillStyle = '#eab308';
+      ctx.fillRect(0, 10, 16, 2);
+      ctx.fillRect(6, 2, 4, 4);
+    } else if (species === 'kratos') {
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(3, 3, 10, 2);
+      ctx.fillRect(6, 7, 4, 5);
+    } else if (species === 'ghast') {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(2, 13, 3, 3);
+      ctx.fillRect(11, 13, 3, 3);
+    } else if (species === 'boarox') {
+      ctx.fillStyle = '#9a3412';
+      ctx.fillRect(1, 3, 14, 3);
+      ctx.fillRect(4, 10, 8, 2);
+    } else if (species === 'ashwalker') {
+      ctx.fillStyle = '#fb923c';
+      ctx.fillRect(2, 4, 12, 2);
+      ctx.fillRect(2, 10, 12, 2);
+    } else if (species === 'gravemaw') {
+      ctx.fillStyle = '#84cc16';
+      ctx.fillRect(1, 2, 5, 6);
+      ctx.fillRect(10, 6, 4, 6);
+    } else if (species === 'endermen') {
+      ctx.fillStyle = '#581c87';
+      ctx.fillRect(6, 2, 4, 2);
+      ctx.fillRect(5, 10, 6, 2);
+    } else if (species === 'meglarox') {
+      ctx.fillStyle = '#a3e635';
+      ctx.fillRect(2, 2, 4, 4);
+      ctx.fillRect(10, 8, 4, 4);
+    } else if (species === 'dracula') {
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(0, 5, 16, 2);
+      ctx.fillRect(3, 11, 10, 2);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(7, 5, 2, 2);
     }
   });
 }

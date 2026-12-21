@@ -12,7 +12,7 @@ import {
 } from './blocks';
 import { findSmeltRecipe, matchCraftingGrid } from './crafting';
 import { isLightSourceItem, isSupportedOffhandItem } from './creativeCategories';
-import { CreatureManager } from './creatures';
+import { CreatureManager, CreatureSaveSnapshot } from './creatures';
 import {
   cloneSlotData,
   computeAnvilResult,
@@ -27,8 +27,23 @@ import {
   hasFlameBow,
   shouldConsumeDurability,
 } from './enchantments';
+import { DimensionalTravelScene, TravelRenderFrameState } from './dimensionalTravel';
 import { EnvironmentSystem } from './environment';
 import { MenuShowcaseScene } from './menuShowcase';
+import {
+  DEFAULT_WARDROBE,
+  PlayerAnimState,
+  PlayerAppearancePayload,
+  toAppearancePayload,
+} from './character/cosmeticCatalog';
+import { createPlayerModel, PlayerModelHandle } from './character/playerModel';
+import type { RemotePlayerSnapshot } from './multiplayer/mpClient';
+import {
+  breakConnectedPortal,
+  findOrCreateReturnPortal,
+  ignitePortalFrame,
+  scalePortalCoords,
+} from './portal';
 import {
   canAccessCreativeCatalogue,
   canBreakBlockInMode,
@@ -71,7 +86,9 @@ import {
   emptySlot,
   generateWorldId,
   getNextDefaultWorldName,
+  hasCompletedDimensionalTravel,
   loadSavedWorld,
+  markDimensionalTravelCompleted,
   normalizeInventory,
   normalizeSlot,
   PLAYER_INVENTORY_SIZE,
@@ -113,6 +130,7 @@ import {
   BannerPatternId,
   BlockType,
   DamageCause,
+  DimensionId,
   EquipmentState,
   FurnaceState,
   GameMode,
@@ -122,11 +140,19 @@ import {
   HudSnapshot,
   InventorySlot,
   ItemId,
+  PortalLinkRecord,
   PotionEffectType,
   StationState,
   StationType,
+  VoidProgressionState,
   WorldSaveData,
 } from './types';
+import {
+  VOID_FALL_HAZARD_Y,
+  VOID_MAIN_SPAWN,
+  VOID_OUTER_LOCK_RADIUS,
+} from './voidGen';
+import { GravitySample, sampleGravityAt } from './voidGravity';
 import { CHUNK_HEIGHT, VoxelWorld } from './world';
 
 // Module-level reusable math helpers (zero per-frame GC)
@@ -134,6 +160,29 @@ const _lookDir = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _moveVec = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
+const _gravUp = new THREE.Vector3(0, 1, 0);
+const _gravTargetQuat = new THREE.Quaternion();
+const _gravLocalLookQuat = new THREE.Quaternion();
+const _gravLocalEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _gravCenter = new THREE.Vector3();
+const _gravInvAxis = new THREE.Vector3(0, 0, 1);
+const _gravFwd = new THREE.Vector3();
+const _gravRight = new THREE.Vector3();
+
+function createDefaultVoidState(): VoidProgressionState {
+  return {
+    guardianDefeated: false,
+    guardianEnergy: 100,
+    spheres: [
+      { id: 0, active: true },
+      { id: 1, active: true },
+      { id: 2, active: true },
+      { id: 3, active: true },
+    ],
+    outerRegionsUnlocked: false,
+  };
+}
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 
@@ -314,6 +363,124 @@ export class BlockverseEngine {
   private nextDropId = 1;
   private sharedDropGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
 
+  // Multiplayer & 3D character rig (zero impact on offline singleplayer)
+  private cameraPerspective: 'first' | 'third' = 'first';
+  private thirdPersonDist = 0;
+  private localPlayerModel: PlayerModelHandle | null = null;
+  private localAppearance: PlayerAppearancePayload = toAppearancePayload(DEFAULT_WARDROBE);
+  private remotePlayersGroup = new THREE.Group();
+  private remotePlayerMap = new Map<
+    string,
+    {
+      model: PlayerModelHandle;
+      targetPos: THREE.Vector3;
+      curPos: THREE.Vector3;
+      targetYaw: number;
+      curYaw: number;
+      anim: PlayerAnimState;
+      appearanceKey: string;
+      connected: boolean;
+      speaking: boolean;
+      muted: boolean;
+      role: string;
+      username: string;
+    }
+  >();
+  private remotePlayerSnapshots: RemotePlayerSnapshot[] = [];
+  private activeDimension: DimensionId = 'overworld';
+  private dimensionData: Record<
+    DimensionId,
+    {
+      modifiedBlocks: Array<[string, number]>;
+      chests: Array<[string, InventorySlot[]]>;
+      furnaces: Array<[string, FurnaceState]>;
+      stations: Array<[string, StationState]>;
+      creatures?: CreatureSaveSnapshot[];
+      voidState?: VoidProgressionState;
+    }
+  > = {
+    overworld: { modifiedBlocks: [], chests: [], furnaces: [], stations: [] },
+    inferno: { modifiedBlocks: [], chests: [], furnaces: [], stations: [], creatures: [] },
+    void: {
+      modifiedBlocks: [],
+      chests: [],
+      furnaces: [],
+      stations: [],
+      voidState: createDefaultVoidState(),
+    },
+  };
+  private gravitySample: GravitySample = {
+    mode: 'normal',
+    label: 'Normal Gravity',
+    dir: new THREE.Vector3(0, -1, 0),
+    strength: 1.0,
+  };
+  private gravityUpQuat = new THREE.Quaternion();
+  private voidGravityElapsed = 0;
+  private voidHighestLocalAlt = 0;
+  private voidOuterLockedWarn = false;
+  private voidOuterWarnToastTimer = 0;
+  private portals: PortalLinkRecord[] = [];
+  private playerPlacedChests = new Set<string>();
+  private portalCharge = 0;
+  private portalCooldown = 0;
+  private portalHumTimer = 0;
+  private infernoTransitioning = false;
+  private travelSession: {
+    scene: DimensionalTravelScene;
+    fromDim: DimensionId;
+    toDim: DimensionId;
+    fromAnchor: { x: number; y: number; z: number; axis: 'x' | 'z' };
+    elapsed: number;
+    chunksReady: boolean;
+    portalResult: {
+      portal: PortalLinkRecord;
+      spawnPos: { x: number; y: number; z: number };
+      created: boolean;
+    } | null;
+    flightAudio: { update: (speed01: number, progress: number) => void; stop: () => void };
+    lastSymbolMilestone: number;
+    enteredMaterialise: boolean;
+    destScaled: { x: number; z: number };
+    progress: number;
+    lastFrameState: TravelRenderFrameState | null;
+  } | null = null;
+  private travelApproachCamPos = new THREE.Vector3();
+  private travelApproachCamLook = new THREE.Vector3();
+  private mpWaveTimer = 0;
+  private mpHurtTimer = 0;
+  private mpHooks: {
+    onMove?: (pkt: {
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      pitch: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      anim: PlayerAnimState;
+      sneaking: boolean;
+      sprinting: boolean;
+      swimming: boolean;
+      heldItem: string;
+      offhandItem: string;
+      dimension: DimensionId;
+    }) => void;
+    onBlockEdit?: (
+      x: number,
+      y: number,
+      z: number,
+      blockId: number,
+      action: 'break' | 'place',
+      prevBlockId: number,
+      dimension: DimensionId
+    ) => void;
+    onPortalEnter?: (toDim: DimensionId, x: number, y: number, z: number) => void;
+    onPortalRegister?: (portal: PortalLinkRecord) => void;
+  } | null = null;
+  private mpActive = false;
+
   // Persistent world block entities (Chests, Furnaces & Unified Stations)
   private chests = new Map<string, InventorySlot[]>();
   private furnaces = new Map<string, FurnaceState>();
@@ -489,6 +656,11 @@ export class BlockverseEngine {
     this.camera.rotation.order = 'YXZ';
     this.camera.up.set(0, 1, 0);
     this.scene.add(this.camera);
+    this.scene.add(this.remotePlayersGroup);
+    this.localPlayerModel = createPlayerModel(this.localAppearance);
+    this.localPlayerModel.setNameVisible(false);
+    this.localPlayerModel.root.visible = false;
+    this.scene.add(this.localPlayerModel.root);
     this.scene.add(this.dropsGroup);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -675,6 +847,7 @@ export class BlockverseEngine {
       this.settings.sfxVolume,
       this.settings.ambientVolume ?? 0.72
     );
+    this.sound.setCinematicVolume(this.settings.cinematicVolume ?? 0.85);
 
     const saved = loadSavedWorld();
     if (saved) {
@@ -890,6 +1063,7 @@ export class BlockverseEngine {
       next.sfxVolume,
       next.ambientVolume ?? 0.72
     );
+    this.sound.setCinematicVolume(next.cinematicVolume ?? 0.85);
     this.emitHud();
   }
 
@@ -901,7 +1075,11 @@ export class BlockverseEngine {
     this.droppedItems = [];
   }
 
-  private resetSceneEntities(seed: number, modified?: Array<[string, number]>) {
+  private resetSceneEntities(
+    seed: number,
+    modified?: Array<[string, number]>,
+    dimension: DimensionId = 'overworld'
+  ) {
     this.clearDrops();
     this.chests.clear();
     this.furnaces.clear();
@@ -910,6 +1088,7 @@ export class BlockverseEngine {
     this.activeFurnacePos = null;
     this.activeStationPos = null;
     this.activeStationType = null;
+    this.activeDimension = dimension;
 
     if (this.world) {
       this.scene.remove(this.world.group);
@@ -922,7 +1101,14 @@ export class BlockverseEngine {
 
     const preset = GRAPHICS_PRESETS[this.resolvedQuality];
     const shadows = !this.isSoftwareGl && preset.shadowsEnabled;
-    this.world = new VoxelWorld(seed, this.atlasTexture, shadows, modified, this.waterTexture);
+    this.world = new VoxelWorld(
+      seed,
+      this.atlasTexture,
+      shadows,
+      modified,
+      this.waterTexture,
+      dimension
+    );
     this.world.setGraphicsOptions({
       aoStrength: preset.aoStrength,
       foliageDetail: this.settings.foliageDetail !== false,
@@ -935,6 +1121,7 @@ export class BlockverseEngine {
       envMapIntensity: preset.envMapIntensity,
       sunBounceStrength: preset.sunBounceStrength,
     });
+    this.env?.setDimension(dimension);
     this.skyProbeTimer = 0;
     this.scene.add(this.world.group);
 
@@ -947,13 +1134,541 @@ export class BlockverseEngine {
     }
   }
 
-  private syncCameraToPlayer(bobY = 0) {
-    this.camera.up.set(0, 1, 0);
-    this.camera.position.set(
-      this.playerPos.x,
-      this.playerPos.y + this.eyeHeight + bobY,
-      this.playerPos.z
+  private snapshotActiveDimension() {
+    this.dimensionData[this.activeDimension] = {
+      modifiedBlocks: this.world.exportModifiedBlocks(),
+      chests: Array.from(this.chests.entries()).map(([k, arr]) => [
+        k,
+        arr.map((s) => cloneSlotData(s)),
+      ]),
+      furnaces: Array.from(this.furnaces.entries()).map(([k, f]) => [
+        k,
+        {
+          ...f,
+          input: cloneSlotData(f.input),
+          fuel: cloneSlotData(f.fuel),
+          output: cloneSlotData(f.output),
+        },
+      ]),
+      stations: Array.from(this.stations.entries()).map(([k, st]) => [
+        k,
+        JSON.parse(JSON.stringify(st)) as StationState,
+      ]),
+      creatures:
+        this.activeDimension === 'inferno'
+          ? this.creatures.exportInfernoCreatures()
+          : this.dimensionData[this.activeDimension].creatures,
+      voidState:
+        this.activeDimension === 'void'
+          ? this.getVoidState()
+          : this.dimensionData[this.activeDimension].voidState,
+    };
+  }
+
+  public getVoidState(): VoidProgressionState {
+    if (!this.dimensionData.void.voidState) {
+      this.dimensionData.void.voidState = createDefaultVoidState();
+    }
+    const vs = this.dimensionData.void.voidState;
+    return {
+      guardianDefeated: Boolean(vs.guardianDefeated),
+      guardianEnergy: Number.isFinite(vs.guardianEnergy) ? vs.guardianEnergy : 100,
+      spheres: Array.isArray(vs.spheres) && vs.spheres.length === 4
+        ? vs.spheres.map((s, idx) => ({ id: s?.id ?? idx, active: Boolean(s?.active) }))
+        : createDefaultVoidState().spheres,
+      outerRegionsUnlocked: Boolean(vs.outerRegionsUnlocked),
+    };
+  }
+
+  private collidesVoidCenterAt(
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number
+  ): boolean {
+    if (cy - hy >= CHUNK_HEIGHT) return false;
+    const minX = Math.floor(cx - hx);
+    const maxX = Math.floor(cx + hx);
+    const minY = Math.max(0, Math.floor(cy - hy + 0.001));
+    const maxY = Math.min(CHUNK_HEIGHT - 1, Math.floor(cy + hy - 0.001));
+    if (minY > maxY) return false;
+    const minZ = Math.floor(cz - hz);
+    const maxZ = Math.floor(cz + hz);
+    const isFlying = this.gameMode === 'creative' && this.isFlying;
+    for (let bx = minX; bx <= maxX; bx++) {
+      for (let bz = minZ; bz <= maxZ; bz++) {
+        if (!this.world.isChunkLoadedAt(bx, bz)) {
+          if (isFlying) continue;
+          this.world.ensureChunkLoadedAt(bx, bz);
+        }
+        for (let by = minY; by <= maxY; by++) {
+          if (isBlockSolid(this.world.getBlock(bx, by, bz))) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private restoreDimensionContainers(dim: DimensionId) {
+    const bucket = this.dimensionData[dim];
+    this.chests.clear();
+    this.furnaces.clear();
+    this.stations.clear();
+    for (const [k, slots] of bucket.chests) {
+      const padded = createEmptyChestSlots();
+      for (let i = 0; i < Math.min(slots.length, CHEST_SLOTS_COUNT); i++) {
+        padded[i] = normalizeSlot(slots[i]);
+      }
+      this.chests.set(k, padded);
+    }
+    for (const [k, f] of bucket.furnaces) {
+      this.furnaces.set(k, {
+        ...createEmptyFurnaceState(),
+        ...f,
+        input: normalizeSlot(f.input),
+        fuel: normalizeSlot(f.fuel),
+        output: normalizeSlot(f.output),
+      });
+    }
+    for (const [k, st] of bucket.stations) {
+      if (!st || !st.type) continue;
+      if (st.type === 'furnace') {
+        this.furnaces.set(k, {
+          ...createEmptyFurnaceState(),
+          ...st.furnace,
+          input: normalizeSlot(st.furnace.input),
+          fuel: normalizeSlot(st.furnace.fuel),
+          output: normalizeSlot(st.furnace.output),
+        });
+      } else {
+        this.stations.set(k, JSON.parse(JSON.stringify(st)) as StationState);
+      }
+    }
+  }
+
+  private upsertPortalRecord(rec: PortalLinkRecord) {
+    const idx = this.portals.findIndex((p) => p.id === rec.id);
+    if (idx >= 0) {
+      this.portals[idx] = rec;
+    } else {
+      this.portals.push(rec);
+    }
+  }
+
+  private populateInfernoChestLoot(posKey: string): InventorySlot[] {
+    const slots = createEmptyChestSlots();
+    // Deterministic hash from world seed + chest position
+    let h = (this.world.seed ^ 0x5f3759df) >>> 0;
+    for (let i = 0; i < posKey.length; i++) {
+      h = Math.imul(h ^ posKey.charCodeAt(i), 16777619) >>> 0;
+    }
+    const rand = () => {
+      h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0;
+      h = Math.imul(h ^ (h >>> 13), 3266489909) >>> 0;
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    };
+    const lootTable: Array<{ item: ItemId; min: number; max: number; chance: number }> = [
+      { item: 'ember_shard', min: 2, max: 6, chance: 0.78 },
+      { item: 'sulfur_dust', min: 2, max: 5, chance: 0.65 },
+      { item: 'inferno_quartz', min: 1, max: 4, chance: 0.58 },
+      { item: 'crimson_crystal_shard', min: 1, max: 3, chance: 0.45 },
+      { item: 'obsidian_shard', min: 2, max: 5, chance: 0.55 },
+      { item: BlockType.OBSIDIAN, min: 1, max: 3, chance: 0.35 },
+      { item: BlockType.EMBER_LAMP, min: 1, max: 2, chance: 0.3 },
+      { item: 'rime_shard', min: 1, max: 2, chance: 0.14 },
+      { item: 'gold_ingot', min: 1, max: 3, chance: 0.42 },
+      { item: 'iron_ingot', min: 2, max: 4, chance: 0.5 },
+      { item: 'cooked_steak', min: 1, max: 3, chance: 0.5 },
+    ];
+    let idx = 0;
+    for (const entry of lootTable) {
+      if (idx >= CHEST_SLOTS_COUNT) break;
+      if (rand() <= entry.chance) {
+        const count = entry.min + Math.floor(rand() * (entry.max - entry.min + 1));
+        const targetSlot = Math.min(CHEST_SLOTS_COUNT - 1, idx + Math.floor(rand() * 2));
+        if (slots[targetSlot].count === 0) {
+          slots[targetSlot] = createItemSlot(entry.item, count);
+        } else {
+          slots[idx] = createItemSlot(entry.item, count);
+        }
+        idx += 2;
+      }
+    }
+    return slots;
+  }
+
+  private breakPortalIfConnected(x: number, y: number, z: number, brokenType: BlockType) {
+    if (brokenType !== BlockType.OBSIDIAN && brokenType !== BlockType.INFERNO_PORTAL) return;
+    const cleared = breakConnectedPortal(this.world, x, y, z);
+    if (this.mpActive && cleared.length > 0) {
+      for (const pos of cleared) {
+        this.mpHooks?.onBlockEdit?.(
+          pos.x,
+          pos.y,
+          pos.z,
+          BlockType.AIR,
+          'break',
+          BlockType.INFERNO_PORTAL,
+          this.activeDimension
+        );
+      }
+    }
+  }
+
+  /**
+   * Checks the player's full bounding footprint (feet, torso, head across ±0.26 X/Z)
+   * so standing near the edge of an active Obsidian portal always registers reliably.
+   */
+  private detectPortalOverlap(): { x: number; y: number; z: number; axis: 'x' | 'z' } | null {
+    const offsets: ReadonlyArray<[number, number]> = [
+      [0, 0],
+      [0.26, 0],
+      [-0.26, 0],
+      [0, 0.26],
+      [0, -0.26],
+    ];
+    const heights = [0.15, 0.9, Math.max(1.2, this.eyeHeight)];
+    for (const h of heights) {
+      const py = Math.floor(this.playerPos.y + h);
+      for (const [ox, oz] of offsets) {
+        const px = Math.floor(this.playerPos.x + ox);
+        const pz = Math.floor(this.playerPos.z + oz);
+        if (this.world.getBlock(px, py, pz) === BlockType.INFERNO_PORTAL) {
+          const hasX =
+            this.world.getBlock(px + 1, py, pz) === BlockType.INFERNO_PORTAL ||
+            this.world.getBlock(px - 1, py, pz) === BlockType.INFERNO_PORTAL;
+          return { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z, axis: hasX ? 'x' : 'z' };
+        }
+      }
+    }
+    return null;
+  }
+
+  private transitionDimension(
+    targetDim: DimensionId,
+    fromAnchor: { x: number; y: number; z: number; axis: 'x' | 'z' }
+  ) {
+    this.startDimensionalTravel(targetDim, fromAnchor);
+  }
+
+  private startDimensionalTravel(
+    targetDim: DimensionId,
+    fromAnchor: { x: number; y: number; z: number; axis: 'x' | 'z' }
+  ) {
+    if (this.travelSession || this.infernoTransitioning || targetDim === this.activeDimension) return;
+    this.infernoTransitioning = true;
+
+    const fromDim = this.activeDimension;
+    const seed = this.world.seed;
+
+    // 1. Preserve origin dimension edits & containers cleanly (player inventory/stats stay intact)
+    this.snapshotActiveDimension();
+
+    // 2. Classic 1:8 coordinate scaling between Overworld and Inferno
+    const destScaled = scalePortalCoords(fromAnchor.x, fromAnchor.z, fromDim, targetDim);
+
+    // 3. Swap VoxelWorld & restore target dimension container state
+    const targetBucket = this.dimensionData[targetDim];
+    this.resetSceneEntities(seed, targetBucket.modifiedBlocks, targetDim);
+    this.restoreDimensionContainers(targetDim);
+
+    // Clear active inputs and mining so movement never fights the cinematic
+    this.keys.clear();
+    this.joyX = 0;
+    this.joyY = 0;
+    this.portalCharge = 0;
+    this.portalCooldown = 2.8;
+    this.portalHumTimer = 0;
+    this.waterExitBoostTimer = 0;
+    this.waterExitCooldown = 0;
+    this.burnTimer = 0;
+    this.resetMiningState();
+    this.handPivot.visible = false;
+    this.offhandPivot.visible = false;
+    this.highlightBox.visible = false;
+    if (this.localPlayerModel) this.localPlayerModel.root.visible = false;
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+
+    try {
+      const travelScene = new DimensionalTravelScene(targetDim, this.localAppearance, w / h, {
+        intensity: this.settings.cinematicEffects ?? 'full',
+        graphics: this.resolvedQuality,
+        isSoftwareGl: this.isSoftwareGl,
+      });
+
+      this.sound.setCinematicVolume(this.settings.cinematicVolume ?? 0.85);
+      this.sound.playCinematicBuildup(targetDim);
+      const flightAudio = this.sound.startCinematicFlightLoop(targetDim);
+
+      this.travelSession = {
+        scene: travelScene,
+        fromDim,
+        toDim: targetDim,
+        fromAnchor,
+        elapsed: 0,
+        chunksReady: false,
+        portalResult: null,
+        flightAudio,
+        lastSymbolMilestone: 0,
+        enteredMaterialise: false,
+        destScaled,
+        progress: 0,
+        lastFrameState: null,
+      };
+      this.emitHud();
+    } catch {
+      // Safe fallback if the 3D travel scene ever fails to initialize
+      this.world.pregenerateAround(
+        new THREE.Vector3(destScaled.x, 48, destScaled.z),
+        Math.min(2, this.getRenderDistance())
+      );
+      const result = findOrCreateReturnPortal(
+        this.world,
+        targetDim,
+        destScaled.x,
+        destScaled.z,
+        fromAnchor.axis,
+        this.portals,
+        { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
+      );
+      this.finalizePortalArrival(targetDim, fromDim, fromAnchor, result);
+    }
+  }
+
+  private finalizePortalArrival(
+    targetDim: DimensionId,
+    fromDim: DimensionId,
+    fromAnchor: { x: number; y: number; z: number; axis: 'x' | 'z' },
+    result: { portal: PortalLinkRecord; spawnPos: { x: number; y: number; z: number }; created: boolean }
+  ) {
+    this.upsertPortalRecord(result.portal);
+    const originId = `${fromDim}:${Math.floor(fromAnchor.x)},${Math.floor(fromAnchor.y)},${Math.floor(fromAnchor.z)}`;
+    const existingOrigin = this.portals.find((p) => p.id === originId);
+    if (existingOrigin) {
+      existingOrigin.linkedDim = targetDim;
+      existingOrigin.linkedX = result.portal.x;
+      existingOrigin.linkedY = result.portal.y;
+      existingOrigin.linkedZ = result.portal.z;
+    }
+
+    this.playerPos.set(result.spawnPos.x, result.spawnPos.y, result.spawnPos.z);
+    this.playerVel.set(0, 0, 0);
+    this.onGround = true;
+    this.highestYBeforeFall = this.playerPos.y;
+    this.portalCharge = 0;
+    this.portalCooldown = 2.8;
+    this.portalHumTimer = 0;
+
+    // Ensure real chunk geometry is snapped to exact gameplay coordinates
+    this.world.group.visible = true;
+    this.world.setMaterialisationWave(1, 0, 0, false);
+    this.world.pregenerateAround(this.playerPos, Math.min(2, this.getRenderDistance()));
+    this.world.group.updateMatrixWorld(true);
+    this.env.setDimension(targetDim);
+    this.env.update(0, this.playerPos, this.world.getTorchPositions(), this.gameMode === 'survival');
+    if (targetDim === 'inferno' && this.dimensionData.inferno.creatures?.length) {
+      const restored = this.creatures.restoreInfernoCreatures(
+        this.dimensionData.inferno.creatures,
+        this.world
+      );
+      if (restored === 0) {
+        this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+      }
+    } else {
+      this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+    }
+    this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
+    if (this.remotePlayerSnapshots.length > 0) {
+      for (const [, entry] of this.remotePlayerMap) {
+        const snap = this.remotePlayerSnapshots.find((s) => s.username === entry.username);
+        entry.model.root.visible = Boolean(
+          snap && snap.connected && (snap.dimension || 'overworld') === this.activeDimension
+        );
+      }
+    }
+
+    this.renderer.autoClear = true;
+    this.camera.fov = this.settings.fov;
+    this.camera.updateProjectionMatrix();
+    this.handPivot.visible = this.cameraPerspective === 'first';
+    this.updateHeldVisual();
+    if (this.localPlayerModel) {
+      this.localPlayerModel.root.visible = this.cameraPerspective === 'third';
+    }
+    this.syncCameraToPlayer(0, 0.016);
+    this.infernoTransitioning = false;
+
+    this.showToast(
+      targetDim === 'inferno' ? 'Entered the INFERNO dimension' : 'Returned to the Overworld'
     );
+
+    if (this.mpActive) {
+      this.mpHooks?.onPortalEnter?.(targetDim, this.playerPos.x, this.playerPos.y, this.playerPos.z);
+      if (result.created) {
+        this.mpHooks?.onPortalRegister?.(result.portal);
+        const targetEdits = this.world.exportModifiedBlocks();
+        for (const [k, v] of targetEdits) {
+          const [bx, by, bz] = k.split(',').map(Number);
+          if (
+            Number.isFinite(bx) &&
+            Number.isFinite(by) &&
+            Number.isFinite(bz) &&
+            Math.hypot(bx - result.portal.x, bz - result.portal.z) <= 6
+          ) {
+            this.mpHooks?.onBlockEdit?.(bx, by, bz, v, v === 0 ? 'break' : 'place', 0, targetDim);
+          }
+        }
+      }
+    } else {
+      this.saveNow(false);
+    }
+    this.emitHud();
+  }
+
+  private finishDimensionalTravel() {
+    const session = this.travelSession;
+    if (!session) return;
+    this.travelSession = null;
+
+    try {
+      session.flightAudio.stop();
+    } catch {
+      // Ignore audio stop errors
+    }
+    this.sound.playCinematicArrival(session.toDim);
+    markDimensionalTravelCompleted();
+
+    // Ensure portal result exists even if finishing early via fallback
+    let result = session.portalResult;
+    if (!result) {
+      this.world.pregenerateAround(
+        new THREE.Vector3(session.destScaled.x, 48, session.destScaled.z),
+        Math.min(2, this.getRenderDistance())
+      );
+      result = findOrCreateReturnPortal(
+        this.world,
+        session.toDim,
+        session.destScaled.x,
+        session.destScaled.z,
+        session.fromAnchor.axis,
+        this.portals,
+        {
+          dim: session.fromDim,
+          x: session.fromAnchor.x,
+          y: session.fromAnchor.y,
+          z: session.fromAnchor.z,
+        }
+      );
+    }
+
+    session.scene.dispose();
+    this.finalizePortalArrival(session.toDim, session.fromDim, session.fromAnchor, result);
+  }
+
+  /**
+   * Skips the active cinematic ONLY after the player has completed at least one
+   * full journey and the destination chunks have finished streaming.
+   */
+  public skipDimensionalTravel() {
+    if (!this.travelSession) return;
+    if (!hasCompletedDimensionalTravel() || !this.travelSession.chunksReady) return;
+    this.finishDimensionalTravel();
+  }
+
+  private syncCameraToPlayer(bobY = 0, dt = 1 / 60) {
+    const inVoidAnomaly =
+      this.activeDimension === 'void' &&
+      (this.gravitySample.mode !== 'normal' || Math.abs(this.gravityUpQuat.w) < 0.9999);
+
+    if (inVoidAnomaly) {
+      _gravUp.set(0, 1, 0).applyQuaternion(this.gravityUpQuat).normalize();
+      this.camera.up.copy(_gravUp);
+      const centerOffset = 0.9;
+      const eyeOffset = this.eyeHeight - centerOffset + bobY;
+      _gravCenter.set(
+        this.playerPos.x,
+        this.playerPos.y + centerOffset,
+        this.playerPos.z
+      );
+      _gravLocalEuler.set(this.pitch, this.yaw, 0, 'YXZ');
+      _gravLocalLookQuat.setFromEuler(_gravLocalEuler);
+      this.camera.quaternion.copy(this.gravityUpQuat).multiply(_gravLocalLookQuat);
+
+      const targetDist = this.cameraPerspective === 'third' ? 3.8 : 0;
+      this.thirdPersonDist = THREE.MathUtils.damp(this.thirdPersonDist, targetDist, 14, dt);
+      if (this.thirdPersonDist > 0.15) {
+        _gravFwd.set(0, 0, 1).applyQuaternion(this.camera.quaternion);
+        this.camera.position
+          .copy(_gravCenter)
+          .addScaledVector(_gravUp, eyeOffset + 0.25)
+          .addScaledVector(_gravFwd, this.thirdPersonDist);
+        if (this.localPlayerModel) {
+          this.localPlayerModel.root.visible = true;
+          this.localPlayerModel.root.position.copy(this.playerPos);
+          this.localPlayerModel.root.quaternion.copy(this.gravityUpQuat);
+          this.localPlayerModel.root.rotateY(this.yaw + Math.PI);
+        }
+        this.handPivot.visible = false;
+        this.offhandPivot.visible = false;
+      } else {
+        this.camera.position.copy(_gravCenter).addScaledVector(_gravUp, eyeOffset);
+        if (this.localPlayerModel) this.localPlayerModel.root.visible = false;
+        if (this.screen === 'playing') {
+          this.handPivot.visible = true;
+          this.offhandPivot.visible = true;
+        }
+      }
+      return;
+    }
+
+    this.camera.up.set(0, 1, 0);
+    const eyeY = this.playerPos.y + this.eyeHeight + bobY;
+    const targetDist = this.cameraPerspective === 'third' ? 3.8 : 0;
+    this.thirdPersonDist = THREE.MathUtils.damp(this.thirdPersonDist, targetDist, 14, dt);
+
+    if (this.thirdPersonDist > 0.15) {
+      // Cast backwards from eye pivot to prevent camera clipping through walls
+      const dirX = Math.sin(this.yaw) * Math.cos(this.pitch);
+      const dirY = -Math.sin(this.pitch);
+      const dirZ = Math.cos(this.yaw) * Math.cos(this.pitch);
+      let safeDist = this.thirdPersonDist;
+      const steps = 10;
+      for (let i = 1; i <= steps; i++) {
+        const d = (this.thirdPersonDist * i) / steps;
+        const sx = Math.floor(this.playerPos.x + dirX * d);
+        const sy = Math.floor(eyeY + 0.18 + dirY * d);
+        const sz = Math.floor(this.playerPos.z + dirZ * d);
+        const blk = this.world?.getBlock(sx, sy, sz) ?? BlockType.AIR;
+        if (blk !== BlockType.AIR && isBlockSolid(blk)) {
+          safeDist = Math.max(0.55, d - 0.35);
+          break;
+        }
+      }
+      this.camera.position.set(
+        this.playerPos.x + dirX * safeDist,
+        eyeY + 0.25 + dirY * safeDist,
+        this.playerPos.z + dirZ * safeDist
+      );
+      if (this.localPlayerModel) {
+        this.localPlayerModel.root.visible = true;
+        this.localPlayerModel.root.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+        this.localPlayerModel.root.quaternion.setFromEuler(new THREE.Euler(0, this.yaw + Math.PI, 0));
+      }
+      this.handPivot.visible = false;
+      this.offhandPivot.visible = false;
+    } else {
+      this.camera.position.set(this.playerPos.x, eyeY, this.playerPos.z);
+      if (this.localPlayerModel) this.localPlayerModel.root.visible = false;
+      if (this.screen === 'playing') {
+        this.handPivot.visible = true;
+        this.offhandPivot.visible = true;
+      }
+    }
+
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     this.camera.quaternion.setFromEuler(this.camera.rotation);
   }
@@ -1089,7 +1804,25 @@ export class BlockverseEngine {
     this.touchFlyUp = false;
     this.touchFlyDown = false;
     this.creativeBreakCooldown = 0;
-    this.resetSceneEntities(finalSeed);
+    this.dimensionData = {
+      overworld: { modifiedBlocks: [], chests: [], furnaces: [], stations: [] },
+      inferno: { modifiedBlocks: [], chests: [], furnaces: [], stations: [] },
+      void: {
+        modifiedBlocks: [],
+        chests: [],
+        furnaces: [],
+        stations: [],
+        voidState: createDefaultVoidState(),
+      },
+    };
+    this.gravityUpQuat.identity();
+    this.voidGravityElapsed = 0;
+    this.voidOuterLockedWarn = false;
+    this.portals = [];
+    this.playerPlacedChests.clear();
+    this.portalCharge = 0;
+    this.portalCooldown = 0;
+    this.resetSceneEntities(finalSeed, undefined, 'overworld');
 
     const roughSpawn = this.world.getSpawnPosition();
     this.world.pregenerateAround(roughSpawn, Math.min(2, this.getRenderDistance()));
@@ -1153,7 +1886,70 @@ export class BlockverseEngine {
     this.touchFlyUp = false;
     this.touchFlyDown = false;
     this.creativeBreakCooldown = 0;
-    this.resetSceneEntities(save.seed, save.modifiedBlocks);
+    this.portalCharge = 0;
+    this.portalCooldown = 0;
+    this.playerPlacedChests.clear();
+
+    this.dimensionData = {
+      overworld: {
+        modifiedBlocks: Array.isArray(save.modifiedBlocks) ? save.modifiedBlocks : [],
+        chests: Array.isArray(save.chests) ? save.chests : [],
+        furnaces: Array.isArray(save.furnaces) ? save.furnaces : [],
+        stations: Array.isArray(save.stations) ? save.stations : [],
+      },
+      inferno: {
+        modifiedBlocks: Array.isArray(save.inferno?.modifiedBlocks)
+          ? save.inferno!.modifiedBlocks
+          : [],
+        chests: Array.isArray(save.inferno?.chests) ? save.inferno!.chests : [],
+        furnaces: Array.isArray(save.inferno?.furnaces) ? save.inferno!.furnaces : [],
+        stations: Array.isArray(save.inferno?.stations) ? save.inferno!.stations : [],
+        creatures: Array.isArray(save.inferno?.creatures)
+          ? (save.inferno!.creatures as CreatureSaveSnapshot[])
+          : [],
+      },
+      void: {
+        modifiedBlocks: Array.isArray(save.void?.modifiedBlocks)
+          ? save.void!.modifiedBlocks
+          : [],
+        chests: Array.isArray(save.void?.chests) ? save.void!.chests : [],
+        furnaces: Array.isArray(save.void?.furnaces) ? save.void!.furnaces : [],
+        stations: Array.isArray(save.void?.stations) ? save.void!.stations : [],
+        voidState: save.void?.voidState
+          ? {
+              guardianDefeated: Boolean(save.void.voidState.guardianDefeated),
+              guardianEnergy: Number.isFinite(save.void.voidState.guardianEnergy)
+                ? save.void.voidState.guardianEnergy
+                : 100,
+              spheres:
+                Array.isArray(save.void.voidState.spheres) &&
+                save.void.voidState.spheres.length === 4
+                  ? save.void.voidState.spheres.map((s, idx) => ({
+                      id: s?.id ?? idx,
+                      active: Boolean(s?.active),
+                    }))
+                  : createDefaultVoidState().spheres,
+              outerRegionsUnlocked: Boolean(save.void.voidState.outerRegionsUnlocked),
+            }
+          : createDefaultVoidState(),
+      },
+    };
+    this.gravityUpQuat.identity();
+    this.voidGravityElapsed = 0;
+    this.voidOuterLockedWarn = false;
+    this.portals = Array.isArray(save.portals) ? [...save.portals] : [];
+    const savedDim: DimensionId =
+      save.dimension === 'void'
+        ? 'void'
+        : save.dimension === 'inferno'
+          ? 'inferno'
+          : 'overworld';
+    this.resetSceneEntities(
+      save.seed,
+      this.dimensionData[savedDim].modifiedBlocks,
+      savedDim
+    );
+    this.restoreDimensionContainers(savedDim);
 
     this.spawnOverride = save.spawnOverride ?? null;
     this.waterExitBoostTimer = 0;
@@ -1189,44 +1985,6 @@ export class BlockverseEngine {
           offhand: normalizeSlot(save.equipment.offhand),
         }
       : createEmptyEquipment();
-
-    if (save.chests) {
-      for (const [k, slots] of save.chests) {
-        const padded = createEmptyChestSlots();
-        for (let i = 0; i < Math.min(slots.length, CHEST_SLOTS_COUNT); i++) {
-          padded[i] = normalizeSlot(slots[i]);
-        }
-        this.chests.set(k, padded);
-      }
-    }
-    if (save.furnaces) {
-      for (const [k, f] of save.furnaces) {
-        const normalizedFurnace: FurnaceState = {
-          ...createEmptyFurnaceState(),
-          ...f,
-          input: normalizeSlot(f.input),
-          fuel: normalizeSlot(f.fuel),
-          output: normalizeSlot(f.output),
-        };
-        this.furnaces.set(k, normalizedFurnace);
-      }
-    }
-    if (save.stations) {
-      for (const [k, st] of save.stations) {
-        if (!st || !st.type) continue;
-        if (st.type === 'furnace') {
-          this.furnaces.set(k, {
-            ...createEmptyFurnaceState(),
-            ...st.furnace,
-            input: normalizeSlot(st.furnace.input),
-            fuel: normalizeSlot(st.furnace.fuel),
-            output: normalizeSlot(st.furnace.output),
-          });
-        } else {
-          this.stations.set(k, JSON.parse(JSON.stringify(st)) as StationState);
-        }
-      }
-    }
 
     this.env.dayCount = save.dayCount ?? 1;
     if (this.gameMode === 'creative') {
@@ -1278,7 +2036,17 @@ export class BlockverseEngine {
     this.highestYBeforeFall = this.playerPos.y;
 
     this.env.update(0, this.playerPos, this.world.getTorchPositions(), false);
-    this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+    if (savedDim === 'inferno' && this.dimensionData.inferno.creatures?.length) {
+      const restored = this.creatures.restoreInfernoCreatures(
+        this.dimensionData.inferno.creatures,
+        this.world
+      );
+      if (restored === 0) {
+        this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+      }
+    } else {
+      this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+    }
     this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
 
     this.syncCameraToPlayer(0);
@@ -1323,6 +2091,11 @@ export class BlockverseEngine {
       this.screen === 'playing' || this.screen === 'paused'
         ? this.captureThumbnail()
         : this.currentWorldThumbnail;
+    // Always flush active dimension into dimensionData so saving in Inferno never overwrites Overworld
+    this.snapshotActiveDimension();
+    const ow = this.dimensionData.overworld;
+    const inf = this.dimensionData.inferno;
+
     const data: WorldSaveData = {
       version: 6,
       id: this.currentWorldId,
@@ -1371,24 +2144,26 @@ export class BlockverseEngine {
         shield: cloneSlotData(this.equipment.shield),
         offhand: cloneSlotData(this.equipment.offhand),
       },
-      modifiedBlocks: this.world.exportModifiedBlocks(),
-      chests: Array.from(this.chests.entries()).map(([k, arr]) => [
-        k,
-        arr.map((s) => cloneSlotData(s)),
-      ]),
-      furnaces: Array.from(this.furnaces.entries()).map(([k, f]) => [
-        k,
-        {
-          ...f,
-          input: cloneSlotData(f.input),
-          fuel: cloneSlotData(f.fuel),
-          output: cloneSlotData(f.output),
-        },
-      ]),
-      stations: Array.from(this.stations.entries()).map(([k, st]) => [
-        k,
-        JSON.parse(JSON.stringify(st)) as StationState,
-      ]),
+      modifiedBlocks: ow.modifiedBlocks,
+      chests: ow.chests,
+      furnaces: ow.furnaces,
+      stations: ow.stations,
+      dimension: this.activeDimension,
+      inferno: {
+        modifiedBlocks: inf.modifiedBlocks,
+        chests: inf.chests,
+        furnaces: inf.furnaces,
+        stations: inf.stations,
+        creatures: inf.creatures,
+      },
+      void: {
+        modifiedBlocks: this.dimensionData.void.modifiedBlocks,
+        chests: this.dimensionData.void.chests,
+        furnaces: this.dimensionData.void.furnaces,
+        stations: this.dimensionData.void.stations,
+        voidState: this.getVoidState(),
+      },
+      portals: this.portals.map((p) => ({ ...p })),
     };
     const res = saveWorldById(data);
     if (res.ok && showToast) {
@@ -1459,6 +2234,14 @@ export class BlockverseEngine {
 
   public respawnPlayer() {
     let dest: THREE.Vector3;
+    if (this.activeDimension === 'inferno' && !this.spawnOverride) {
+      this.snapshotActiveDimension();
+      const ow = this.dimensionData.overworld;
+      this.resetSceneEntities(this.world.seed, ow.modifiedBlocks, 'overworld');
+      this.restoreDimensionContainers('overworld');
+      this.portalCharge = 0;
+      this.portalCooldown = 1.5;
+    }
     if (this.spawnOverride) {
       const target = new THREE.Vector3(
         this.spawnOverride.x,
@@ -1493,7 +2276,16 @@ export class BlockverseEngine {
     this.burnTickAccum = 0;
     this.deathCause = null;
     this.deathMessage = null;
+    this.env?.setDimension(this.activeDimension);
     this.syncCameraToPlayer(0);
+    if (this.mpActive) {
+      this.mpHooks?.onPortalEnter?.(
+        this.activeDimension,
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z
+      );
+    }
     this.setScreen('playing');
     this.showToast(this.spawnOverride ? 'Respawned at saved point' : 'Respawned at surface');
   }
@@ -2336,18 +3128,25 @@ export class BlockverseEngine {
   }
 
   private collidesAt(x: number, y: number, z: number, height: number): boolean {
+    // High-altitude flight short-circuit: zero solid blocks exist above CHUNK_HEIGHT - 1
+    if (y >= CHUNK_HEIGHT) return false;
+
     const hw = 0.28;
     const minX = Math.floor(x - hw);
     const maxX = Math.floor(x + hw);
-    const minY = Math.floor(y + 0.001);
-    const maxY = Math.floor(y + height - 0.001);
+    const minY = Math.max(0, Math.floor(y + 0.001));
+    const maxY = Math.min(CHUNK_HEIGHT - 1, Math.floor(y + height - 0.001));
+    if (minY > maxY) return false;
     const minZ = Math.floor(z - hw);
     const maxZ = Math.floor(z + hw);
+    const isFlying = this.gameMode === 'creative' && this.isFlying;
 
     for (let bx = minX; bx <= maxX; bx++) {
       for (let bz = minZ; bz <= maxZ; bz++) {
-        // Guarantee chunk data exists before physics checks so player never falls through unloaded ground
+        // Guarantee chunk data exists before ground/survival physics so player never falls through unloaded ground.
+        // While flying fast in Creative, avoid synchronous chunk-gen stalls on distant/unloaded air columns.
         if (!this.world.isChunkLoadedAt(bx, bz)) {
+          if (isFlying) continue;
           this.world.ensureChunkLoadedAt(bx, bz);
         }
         for (let by = minY; by <= maxY; by++) {
@@ -2676,6 +3475,46 @@ export class BlockverseEngine {
         return true;
       }
 
+      case 'ignite_portal': {
+        const hit = this.world.raycastVoxel(this.camera.position, _lookDir, 6.0);
+        if (!hit) return false;
+        const px = hit.blockPos.x + hit.normal.x;
+        const py = hit.blockPos.y + hit.normal.y;
+        const pz = hit.blockPos.z + hit.normal.z;
+        const frame = ignitePortalFrame(this.world, px, py, pz);
+        if (!frame) {
+          this.showToast('Build a rectangular Obsidian frame (min 2×3 opening)');
+          return false;
+        }
+        const rec: PortalLinkRecord = {
+          id: `${this.activeDimension}:${Math.floor(frame.centerX)},${Math.floor(frame.centerY)},${Math.floor(frame.centerZ)}`,
+          dim: this.activeDimension,
+          x: frame.centerX,
+          y: frame.centerY,
+          z: frame.centerZ,
+          axis: frame.axis,
+        };
+        this.upsertPortalRecord(rec);
+        if (this.mpActive) {
+          for (const pos of frame.interiorBlocks) {
+            this.mpHooks?.onBlockEdit?.(
+              pos.x,
+              pos.y,
+              pos.z,
+              BlockType.INFERNO_PORTAL,
+              'place',
+              BlockType.AIR,
+              this.activeDimension
+            );
+          }
+          this.mpHooks?.onPortalRegister?.(rec);
+        }
+        this.damageEquippedTool(this.selectedHotbar, 1);
+        this.sound.playPortalIgnite();
+        this.showToast('Inferno Portal ignited!');
+        return true;
+      }
+
       case 'boat_dash': {
         this.playerVel.x += _lookDir.x * 11;
         this.playerVel.z += _lookDir.z * 11;
@@ -2762,7 +3601,11 @@ export class BlockverseEngine {
         }
         if (targetDef.interactive === 'chest') {
           if (!this.chests.has(posKey)) {
-            this.chests.set(posKey, createEmptyChestSlots());
+            if (this.activeDimension === 'inferno' && !this.playerPlacedChests.has(posKey)) {
+              this.chests.set(posKey, this.populateInfernoChestLoot(posKey));
+            } else {
+              this.chests.set(posKey, createEmptyChestSlots());
+            }
           }
           this.activeChestPos = posKey;
           this.setScreen('chest');
@@ -2900,6 +3743,7 @@ export class BlockverseEngine {
       const posKey = `${px},${py},${pz}`;
       if (def.blockType === BlockType.CHEST && !this.chests.has(posKey)) {
         this.chests.set(posKey, createEmptyChestSlots());
+        this.playerPlacedChests.add(posKey);
       } else if (def.blockType === BlockType.FURNACE && !this.furnaces.has(posKey)) {
         this.furnaces.set(posKey, createEmptyFurnaceState());
       }
@@ -2913,6 +3757,15 @@ export class BlockverseEngine {
       this.placeCooldown = this.gameMode === 'creative' ? 0.13 : 0.2;
       this.swingProgress = 1;
       this.sound.playPlace(BLOCK_DEFS[def.blockType].soundGroup);
+      this.mpHooks?.onBlockEdit?.(
+        px,
+        py,
+        pz,
+        def.blockType,
+        'place',
+        BlockType.AIR,
+        this.activeDimension
+      );
       this.updateHeldVisual();
       this.emitHud();
     }
@@ -3092,11 +3945,15 @@ export class BlockverseEngine {
     this.yaw = THREE.MathUtils.damp(this.yaw, this.targetYaw, 44, dt);
     this.pitch = THREE.MathUtils.damp(this.pitch, this.targetPitch, 44, dt);
 
-    // Ensure all 4 corners around the player are generated before collision runs
-    this.world.ensureChunkLoadedAt(this.playerPos.x - 0.6, this.playerPos.z - 0.6);
-    this.world.ensureChunkLoadedAt(this.playerPos.x + 0.6, this.playerPos.z - 0.6);
-    this.world.ensureChunkLoadedAt(this.playerPos.x - 0.6, this.playerPos.z + 0.6);
-    this.world.ensureChunkLoadedAt(this.playerPos.x + 0.6, this.playerPos.z + 0.6);
+    // Ensure all 4 corners around the player are generated before ground collision runs.
+    // Skip synchronous generation during Creative flight (streamed smoothly by updateChunksAround).
+    const isFlyingNow = this.gameMode === 'creative' && this.isFlying;
+    if (!isFlyingNow && this.playerPos.y < CHUNK_HEIGHT) {
+      this.world.ensureChunkLoadedAt(this.playerPos.x - 0.6, this.playerPos.z - 0.6);
+      this.world.ensureChunkLoadedAt(this.playerPos.x + 0.6, this.playerPos.z - 0.6);
+      this.world.ensureChunkLoadedAt(this.playerPos.x - 0.6, this.playerPos.z + 0.6);
+      this.world.ensureChunkLoadedAt(this.playerPos.x + 0.6, this.playerPos.z + 0.6);
+    }
 
     const wantsCrouch = this.isCrouching();
     const ceilingBlocksStand =
@@ -3156,16 +4013,223 @@ export class BlockverseEngine {
           this.onGround = mountedHorse.onGround;
           this.highestYBeforeFall = this.playerPos.y;
           this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, 1.48, 10, dt);
-          this.syncCameraToPlayer(0);
+          this.syncCameraToPlayer(0, dt);
           return;
         }
       }
+    }
+
+    // Sample Void 6-mode gravity anomaly region & smoothly slerp camera roll quaternion
+    if (this.activeDimension === 'void') {
+      this.voidGravityElapsed += dt;
+      this.voidOuterWarnToastTimer = Math.max(0, this.voidOuterWarnToastTimer - dt);
+      sampleGravityAt(
+        this.activeDimension,
+        this.playerPos.x,
+        this.playerPos.y + pHeight * 0.5,
+        this.playerPos.z,
+        this.voidGravityElapsed,
+        this.gravitySample
+      );
+      _gravUp.copy(this.gravitySample.dir).negate().normalize();
+      if (_gravUp.dot(_worldUp) < -0.999) {
+        _gravTargetQuat.setFromAxisAngle(_gravInvAxis, Math.PI);
+      } else {
+        _gravTargetQuat.setFromUnitVectors(_worldUp, _gravUp);
+      }
+      this.gravityUpQuat.slerp(_gravTargetQuat, 1 - Math.exp(-6.5 * dt));
+
+      // Enforce outer mega-world exploration lock before Void Guardian is defeated
+      const distOrigin = Math.hypot(this.playerPos.x, this.playerPos.z);
+      if (!this.getVoidState().outerRegionsUnlocked && distOrigin > VOID_OUTER_LOCK_RADIUS) {
+        const pull = VOID_OUTER_LOCK_RADIUS / distOrigin;
+        this.playerPos.x *= pull;
+        this.playerPos.z *= pull;
+        this.voidOuterLockedWarn = true;
+        if (this.voidOuterWarnToastTimer <= 0) {
+          this.showToast('Outer Void regions are sealed until the Void Guardian falls.');
+          this.voidOuterWarnToastTimer = 4.5;
+        }
+      } else {
+        this.voidOuterLockedWarn = distOrigin > VOID_OUTER_LOCK_RADIUS - 18 && !this.getVoidState().outerRegionsUnlocked;
+      }
+    } else if (this.gravitySample.mode !== 'normal') {
+      this.gravitySample.mode = 'normal';
+      this.gravitySample.label = 'Normal Gravity';
+      this.gravitySample.dir.set(0, -1, 0);
+      this.gravitySample.strength = 1.0;
+      this.gravitySample.unstableCountdown = undefined;
+      this.gravityUpQuat.identity();
+      this.voidOuterLockedWarn = false;
     }
 
     _forward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     _moveVec.set(0, 0, 0).addScaledVector(_forward, inputForward).addScaledVector(_right, inputRight);
     if (_moveVec.lengthSq() > 1) _moveVec.normalize();
+
+    // Non-vertical Void gravity anomaly physics (Inverted / Sideways / Unstable / Ancient)
+    const flyingQuick = this.gameMode === 'creative' && this.isFlying;
+    const isNonVerticalVoid =
+      this.activeDimension === 'void' &&
+      !flyingQuick &&
+      (this.gravitySample.mode === 'inverted' ||
+        this.gravitySample.mode === 'sideways' ||
+        this.gravitySample.mode === 'unstable' ||
+        this.gravitySample.mode === 'ancient');
+
+    if (isNonVerticalVoid) {
+      _gravUp.copy(this.gravitySample.dir).negate().normalize();
+      _gravFwd.copy(_forward).applyQuaternion(this.gravityUpQuat);
+      _gravFwd.addScaledVector(_gravUp, -_gravFwd.dot(_gravUp));
+      if (_gravFwd.lengthSq() < 0.001) _gravFwd.set(0, 0, -1);
+      else _gravFwd.normalize();
+      _gravRight.crossVectors(_gravFwd, _gravUp).normalize();
+
+      _moveVec
+        .set(0, 0, 0)
+        .addScaledVector(_gravFwd, inputForward)
+        .addScaledVector(_gravRight, inputRight);
+      if (_moveVec.lengthSq() > 1) _moveVec.normalize();
+
+      const anomSpeed = (crouching ? 2.35 : sprinting ? 7.2 : 4.8) * speedMult;
+      const vertVel = this.playerVel.dot(_gravUp);
+      const horizVelX = this.playerVel.x - _gravUp.x * vertVel;
+      const horizVelY = this.playerVel.y - _gravUp.y * vertVel;
+      const horizVelZ = this.playerVel.z - _gravUp.z * vertVel;
+      const accelAnom = this.onGround ? 14 : 5;
+      let newVx = THREE.MathUtils.damp(horizVelX, _moveVec.x * anomSpeed, accelAnom, dt);
+      let newVy = THREE.MathUtils.damp(horizVelY, _moveVec.y * anomSpeed, accelAnom, dt);
+      let newVz = THREE.MathUtils.damp(horizVelZ, _moveVec.z * anomSpeed, accelAnom, dt);
+
+      let nextVert = Math.max(-32, vertVel - 24.5 * this.gravitySample.strength * dt);
+      if (jumpPressed && this.onGround) {
+        nextVert = 8.4;
+        this.onGround = false;
+        this.sound.playJump();
+      }
+      this.playerVel.set(
+        newVx + _gravUp.x * nextVert,
+        newVy + _gravUp.y * nextVert,
+        newVz + _gravUp.z * nextVert
+      );
+
+      // Symmetric centered half-extents oriented along dominant gravity axis
+      const ax = Math.abs(_gravUp.x);
+      const ay = Math.abs(_gravUp.y);
+      const az = Math.abs(_gravUp.z);
+      const hx = ax > 0.65 ? 0.62 : 0.28;
+      const hy = ay > 0.65 ? 0.62 : 0.28;
+      const hz = az > 0.65 ? 0.62 : 0.28;
+
+      const cX = this.playerPos.x;
+      const cY = this.playerPos.y + 0.9;
+      const cZ = this.playerPos.z;
+      _gravCenter.set(cX, cY, cZ);
+
+      const wasGrounded = this.onGround;
+      this.onGround = false;
+      const maxMoveA = Math.max(
+        Math.abs(this.playerVel.x * dt),
+        Math.abs(this.playerVel.y * dt),
+        Math.abs(this.playerVel.z * dt)
+      );
+      const stepsA = Math.max(1, Math.min(6, Math.ceil(maxMoveA / 0.22)));
+      const sDt = dt / stepsA;
+
+      for (let s = 0; s < stepsA; s++) {
+        // X
+        const nx = _gravCenter.x + this.playerVel.x * sDt;
+        if (!this.collidesVoidCenterAt(nx, _gravCenter.y, _gravCenter.z, hx, hy, hz)) {
+          const edgeOk =
+            !crouching ||
+            !wasGrounded ||
+            this.collidesVoidCenterAt(
+              nx + this.gravitySample.dir.x * 0.28,
+              _gravCenter.y + this.gravitySample.dir.y * 0.28,
+              _gravCenter.z + this.gravitySample.dir.z * 0.28,
+              hx,
+              hy,
+              hz
+            );
+          if (edgeOk) _gravCenter.x = nx;
+          else this.playerVel.x = 0;
+        } else {
+          if (this.playerVel.x * this.gravitySample.dir.x > 0.05) this.onGround = true;
+          this.playerVel.x = 0;
+        }
+        // Y
+        const ny = _gravCenter.y + this.playerVel.y * sDt;
+        if (!this.collidesVoidCenterAt(_gravCenter.x, ny, _gravCenter.z, hx, hy, hz)) {
+          const edgeOk =
+            !crouching ||
+            !wasGrounded ||
+            this.collidesVoidCenterAt(
+              _gravCenter.x + this.gravitySample.dir.x * 0.28,
+              ny + this.gravitySample.dir.y * 0.28,
+              _gravCenter.z + this.gravitySample.dir.z * 0.28,
+              hx,
+              hy,
+              hz
+            );
+          if (edgeOk) _gravCenter.y = ny;
+          else this.playerVel.y = 0;
+        } else {
+          if (this.playerVel.y * this.gravitySample.dir.y > 0.05) this.onGround = true;
+          this.playerVel.y = 0;
+        }
+        // Z
+        const nz = _gravCenter.z + this.playerVel.z * sDt;
+        if (!this.collidesVoidCenterAt(_gravCenter.x, _gravCenter.y, nz, hx, hy, hz)) {
+          const edgeOk =
+            !crouching ||
+            !wasGrounded ||
+            this.collidesVoidCenterAt(
+              _gravCenter.x + this.gravitySample.dir.x * 0.28,
+              _gravCenter.y + this.gravitySample.dir.y * 0.28,
+              nz + this.gravitySample.dir.z * 0.28,
+              hx,
+              hy,
+              hz
+            );
+          if (edgeOk) _gravCenter.z = nz;
+          else this.playerVel.z = 0;
+        } else {
+          if (this.playerVel.z * this.gravitySample.dir.z > 0.05) this.onGround = true;
+          this.playerVel.z = 0;
+        }
+      }
+
+      const curAlt = _gravCenter.dot(_gravUp);
+      if (this.onGround && !wasGrounded) {
+        const fDist = this.voidHighestLocalAlt - curAlt;
+        if (fDist > 1.35) this.sound.playLand(Math.min(0.75, 0.28 + fDist * 0.08));
+        if (this.gameMode === 'survival' && fDist > 4.6) {
+          const rawFall = Math.floor((fDist - 3.8) * 1.4);
+          const featherRed = getFeatherFallingReduction(this.equipment);
+          this.damagePlayer(Math.max(1, Math.round(rawFall * (1 - featherRed))), 'fall');
+        }
+        this.voidHighestLocalAlt = curAlt;
+      } else if (!this.onGround && curAlt > this.voidHighestLocalAlt) {
+        this.voidHighestLocalAlt = curAlt;
+      }
+
+      this.playerPos.set(_gravCenter.x, _gravCenter.y - 0.9, _gravCenter.z);
+      if (this.playerPos.y < VOID_FALL_HAZARD_Y) {
+        if (this.gameMode === 'creative') {
+          this.playerPos.copy(VOID_MAIN_SPAWN);
+          this.playerVel.set(0, 0, 0);
+          this.isFlying = true;
+        } else {
+          this.damagePlayer(999, 'void');
+          return;
+        }
+      }
+      const targetEye = crouching ? 1.24 : 1.62;
+      this.eyeHeight = THREE.MathUtils.damp(this.eyeHeight, targetEye, 12, dt);
+      this.syncCameraToPlayer(0, dt);
+      return;
+    }
 
     const bodyBlock = this.world.getBlock(
       Math.floor(this.playerPos.x),
@@ -3263,8 +4327,9 @@ export class BlockverseEngine {
             : this.isGliding
               ? 4
               : 4.5;
-    this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, _moveVec.x * moveSpeed, Math.min(1, dt * accel));
-    this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, _moveVec.z * moveSpeed, Math.min(1, dt * accel));
+    // Frame-rate independent exponential velocity damping (prevents lurching during frame-time variation)
+    this.playerVel.x = THREE.MathUtils.damp(this.playerVel.x, _moveVec.x * moveSpeed, accel, dt);
+    this.playerVel.z = THREE.MathUtils.damp(this.playerVel.z, _moveVec.z * moveSpeed, accel, dt);
 
     // Flight / Climbing / Water-Exit Arc / Swimming / Gliding / Gravity
     if (flyingActive) {
@@ -3279,7 +4344,7 @@ export class BlockverseEngine {
         this.touchFlyDown ||
         this.touchCrouch;
       const targetVy = ascend && !descend ? 7.8 : descend && !ascend ? -7.8 : 0;
-      this.playerVel.y = THREE.MathUtils.lerp(this.playerVel.y, targetVy, Math.min(1, dt * 12));
+      this.playerVel.y = THREE.MathUtils.damp(this.playerVel.y, targetVy, 12, dt);
     } else if (onLadder) {
       this.highestYBeforeFall = this.playerPos.y;
       if (jumpPressed || inputForward > 0.2) {
@@ -3310,8 +4375,9 @@ export class BlockverseEngine {
       this.highestYBeforeFall = this.playerPos.y;
       this.playerVel.y = Math.max(this.playerVel.y - 4.5 * dt, -2.4);
     } else {
-      this.playerVel.y -= 24.5 * dt;
-      this.playerVel.y = Math.max(this.playerVel.y, -32);
+      const gravMult = this.activeDimension === 'void' ? this.gravitySample.strength : 1.0;
+      this.playerVel.y -= 24.5 * gravMult * dt;
+      this.playerVel.y = Math.max(this.playerVel.y, gravMult < 0.7 ? -18 : -32);
       if (jumpPressed && this.onGround) {
         this.playerVel.y = 8.4;
         this.onGround = false;
@@ -3399,9 +4465,19 @@ export class BlockverseEngine {
           this.onGround = true;
           this.waterExitBoostTimer = 0;
           if (flyingActive) {
-            // Landing cleanly onto solid ground exits flight automatically
-            this.isFlying = false;
-            this.touchFlyDown = false;
+            const activelyDescending =
+              this.keys.has('ShiftLeft') ||
+              this.keys.has('ShiftRight') ||
+              this.keys.has('KeyC') ||
+              this.keys.has('ControlLeft') ||
+              this.keys.has('ControlRight') ||
+              this.touchFlyDown ||
+              this.touchCrouch;
+            if (activelyDescending) {
+              // Deliberate descent onto solid ground exits flight cleanly; skimming hills stays airborne
+              this.isFlying = false;
+              this.touchFlyDown = false;
+            }
           } else if (!wasOnGround && !inWater && !this.isGliding) {
             const fallDist = this.highestYBeforeFall - this.playerPos.y;
             if (fallDist > 1.35) {
@@ -3432,14 +4508,19 @@ export class BlockverseEngine {
       }
     }
 
-    // Only treat truly falling below bedrock (y < -1) as void — never trigger while mining at y = 1
-    if (this.playerPos.y < -1) {
+    // Only treat truly falling below bedrock (y < -1) as void — or abyss threshold inside THE VOID
+    const fallHazardY = this.activeDimension === 'void' ? VOID_FALL_HAZARD_Y : -1;
+    if (this.playerPos.y < fallHazardY) {
       if (this.gameMode === 'creative') {
-        const surfaceY = this.world.getSurfaceY(
-          Math.floor(this.playerPos.x),
-          Math.floor(this.playerPos.z)
-        );
-        this.playerPos.y = Math.max(14, surfaceY + 4);
+        if (this.activeDimension === 'void') {
+          this.playerPos.copy(VOID_MAIN_SPAWN);
+        } else {
+          const surfaceY = this.world.getSurfaceY(
+            Math.floor(this.playerPos.x),
+            Math.floor(this.playerPos.z)
+          );
+          this.playerPos.y = Math.max(14, surfaceY + 4);
+        }
         this.playerVel.y = 0;
         this.isFlying = true;
         this.highestYBeforeFall = this.playerPos.y;
@@ -3482,7 +4563,7 @@ export class BlockverseEngine {
     }
 
     // Strictly enforce zero camera roll (level horizon, never tilted or diagonal)
-    this.syncCameraToPlayer(bobY);
+    this.syncCameraToPlayer(bobY, dt);
 
     // Held swing animation
     if (this.swingProgress > 0) {
@@ -3496,6 +4577,29 @@ export class BlockverseEngine {
     );
     this.handPivot.rotation.set(-swingSin * 0.72, swingSin * 0.28, 0);
     this.offhandPivot.position.set(-0.44 - bobX * 0.35, -0.38 + Math.abs(bobY) * 0.35, -0.62);
+
+    // Physical Obsidian Portal detection runs for BOTH Survival AND Creative modes
+    // (must sit above the Creative Mode survival-vitals early return!).
+    if (this.portalCooldown > 0) {
+      this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    }
+    const portalHit = this.detectPortalOverlap();
+    if (portalHit && this.portalCooldown <= 0 && !this.infernoTransitioning && !this.travelSession) {
+      this.portalHumTimer -= dt;
+      if (this.portalHumTimer <= 0) {
+        this.portalHumTimer = 1.05;
+        this.sound.playPortalHum();
+      }
+      this.portalCharge = Math.min(1, this.portalCharge + dt / 0.35);
+      if (this.portalCharge >= 1) {
+        const targetDim: DimensionId =
+          this.activeDimension === 'overworld' ? 'inferno' : 'overworld';
+        this.startDimensionalTravel(targetDim, portalHit);
+        return;
+      }
+    } else if (this.portalCharge > 0) {
+      this.portalCharge = Math.max(0, this.portalCharge - dt * 1.8);
+    }
 
     // Creative Mode skips drowning, burning, hunger drain, and starvation
     if (this.gameMode === 'creative') {
@@ -3511,13 +4615,13 @@ export class BlockverseEngine {
       return;
     }
 
-    // Underwater oxygen supply & drowning (Survival Mode)
+    // Underwater oxygen supply & drowning (Survival Mode — water only, not lava)
     const headBlock = this.world.getBlock(
       Math.floor(this.playerPos.x),
       Math.floor(this.playerPos.y + this.eyeHeight),
       Math.floor(this.playerPos.z)
     );
-    const headUnderwater = isBlockLiquid(headBlock);
+    const headUnderwater = headBlock === BlockType.WATER;
 
     if (headUnderwater && !this.hasEffect('water_breathing')) {
       if (this.oxygen > 0) {
@@ -3547,10 +4651,15 @@ export class BlockverseEngine {
       }
     }
 
-    // Campfire / fire contact burn hazard (Survival Mode)
+    // Campfire, lava, and magma contact burn hazards (Survival Mode)
     const footBlock = this.world.getBlock(
       Math.floor(this.playerPos.x),
       Math.floor(this.playerPos.y + 0.15),
+      Math.floor(this.playerPos.z)
+    );
+    const bodyBlockHazard = this.world.getBlock(
+      Math.floor(this.playerPos.x),
+      Math.floor(this.playerPos.y + 0.85),
       Math.floor(this.playerPos.z)
     );
     const belowFootBlock = this.world.getBlock(
@@ -3558,11 +4667,26 @@ export class BlockverseEngine {
       Math.floor(this.playerPos.y - 0.12),
       Math.floor(this.playerPos.z)
     );
-    if (inWater || headUnderwater) {
+    const inLava =
+      footBlock === BlockType.LAVA ||
+      bodyBlockHazard === BlockType.LAVA ||
+      headBlock === BlockType.LAVA;
+    const inRealWater =
+      !inLava && (footBlock === BlockType.WATER || headUnderwater);
+    if (inLava) {
+      this.burnTimer = 4.2;
+      if (!this.hasEffect('fire_resistance') && this.burnTickAccum >= 0.45) {
+        this.burnTickAccum = 0;
+        this.sound.playFireSizzle();
+        this.damagePlayer(4, 'fire');
+      }
+    } else if (inRealWater) {
       this.burnTimer = 0;
       this.burnTickAccum = 0;
     } else if (footBlock === BlockType.CAMPFIRE || belowFootBlock === BlockType.CAMPFIRE) {
       this.burnTimer = 2.6;
+    } else if (belowFootBlock === BlockType.MAGMA && !this.isCrouching()) {
+      this.burnTimer = Math.max(this.burnTimer, 1.4);
     }
 
     if (this.burnTimer > 0) {
@@ -3578,6 +4702,8 @@ export class BlockverseEngine {
     } else {
       this.burnTickAccum = 0;
     }
+
+    // Portal detection now runs above the Creative early return for both modes.
 
     // Survival hunger & regen
     if (horizSpeed > 0.5) {
@@ -3645,6 +4771,16 @@ export class BlockverseEngine {
           this.stations.delete(posKey);
 
           this.world.setBlock(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, BlockType.AIR);
+          this.mpHooks?.onBlockEdit?.(
+            hit.blockPos.x,
+            hit.blockPos.y,
+            hit.blockPos.z,
+            BlockType.AIR,
+            'break',
+            brokenType,
+            this.activeDimension
+          );
+          this.breakPortalIfConnected(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, brokenType);
           this.spawnBlockDebris(hit.blockPos, brokenType);
           this.sound.playBreak(def.soundGroup);
           this.swingProgress = 1;
@@ -3730,6 +4866,16 @@ export class BlockverseEngine {
         }
 
         this.world.setBlock(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, BlockType.AIR);
+        this.mpHooks?.onBlockEdit?.(
+          hit.blockPos.x,
+          hit.blockPos.y,
+          hit.blockPos.z,
+          BlockType.AIR,
+          'break',
+          brokenType,
+          this.activeDimension
+        );
+        this.breakPortalIfConnected(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, brokenType);
         this.spawnBlockDebris(hit.blockPos, brokenType);
         this.sound.playBreak(def.soundGroup);
         this.hungerDrainAccum += 0.08;
@@ -3935,6 +5081,19 @@ export class BlockverseEngine {
       resolvedQuality: this.resolvedQuality,
       graphicsSummary: this.graphicsSummary,
       loadedChunks: this.world.getChunkCount(),
+      dimension: this.activeDimension,
+      portalProgress: THREE.MathUtils.clamp(this.portalCharge, 0, 1),
+      cinematicActive: Boolean(this.travelSession),
+      cinematicCanSkip: Boolean(
+        this.travelSession && hasCompletedDimensionalTravel() && this.travelSession.chunksReady
+      ),
+      cinematicDest: this.travelSession?.toDim ?? null,
+      cinematicProgress: this.travelSession?.progress ?? 0,
+      gravityMode: this.activeDimension === 'void' ? this.gravitySample.mode : undefined,
+      gravityLabel: this.activeDimension === 'void' ? this.gravitySample.label : undefined,
+      unstableCountdown:
+        this.activeDimension === 'void' ? this.gravitySample.unstableCountdown : undefined,
+      voidOuterLockedWarn: this.activeDimension === 'void' ? this.voidOuterLockedWarn : false,
       toastMessage: this.toastMessage,
     });
   }
@@ -4007,6 +5166,102 @@ export class BlockverseEngine {
         this.env.update(dt, this.playerPos, this.world.getTorchPositions(), false, 1, 0, false);
         this.world.updateChunksAround(this.playerPos, Math.min(3, this.getRenderDistance()), 1);
       }
+    } else if (isPlaying && this.travelSession) {
+      const session = this.travelSession;
+      try {
+        session.elapsed += dt;
+
+        // Staged non-blocking destination chunk generation during Act I–III
+        if (!session.chunksReady) {
+          const step = this.world.stepPregenerateAround(
+            new THREE.Vector3(session.destScaled.x, 48, session.destScaled.z),
+            Math.min(2, this.getRenderDistance()),
+            this.isSoftwareGl ? 1 : 2
+          );
+          if (step.done) {
+            const result = findOrCreateReturnPortal(
+              this.world,
+              session.toDim,
+              session.destScaled.x,
+              session.destScaled.z,
+              session.fromAnchor.axis,
+              this.portals,
+              {
+                dim: session.fromDim,
+                x: session.fromAnchor.x,
+                y: session.fromAnchor.y,
+                z: session.fromAnchor.z,
+              }
+            );
+            session.portalResult = result;
+            this.playerPos.set(result.spawnPos.x, result.spawnPos.y, result.spawnPos.z);
+            this.world.group.visible = true;
+            this.world.pregenerateAround(this.playerPos, Math.min(2, this.getRenderDistance()));
+            this.world.setMaterialisationWave(1, 0, 0, false);
+            this.env.setDimension(session.toDim);
+            this.env.update(
+              0,
+              this.playerPos,
+              this.world.getTorchPositions(),
+              this.gameMode === 'survival'
+            );
+            session.chunksReady = true;
+            this.emitHud();
+          }
+        }
+
+        const state = session.scene.update(session.elapsed, dt, !session.chunksReady);
+        session.progress = state.progress;
+        session.lastFrameState = state;
+        session.flightAudio.update(state.speed01, state.progress);
+
+        if (state.symbolPulseIndex > session.lastSymbolMilestone) {
+          session.lastSymbolMilestone = state.symbolPulseIndex;
+          this.sound.playCinematicSymbolChime(session.toDim);
+        }
+        if (state.enteredMaterialise && !session.enteredMaterialise) {
+          session.enteredMaterialise = true;
+          this.sound.playCinematicMaterialise(session.toDim);
+        }
+
+        if (state.worldVisible && session.chunksReady && session.portalResult) {
+          const sp = session.portalResult.spawnPos;
+          const revealP = Math.max(0.08, state.worldReveal01);
+          this.world.setMaterialisationWave(revealP, sp.x, sp.z, true);
+          this.env.update(
+            dt,
+            this.playerPos,
+            this.world.getTorchPositions(),
+            this.gameMode === 'survival'
+          );
+          // Smooth aerial descent approaching the real safe arrival platform & portal
+          const ease = 1 - Math.pow(1 - state.worldReveal01, 2.2);
+          const backX = Math.sin(this.yaw);
+          const backZ = Math.cos(this.yaw);
+          const approachDist = THREE.MathUtils.lerp(24, 1.2, ease);
+          const approachY = THREE.MathUtils.lerp(sp.y + 18, sp.y + this.eyeHeight, ease);
+          this.travelApproachCamPos.set(
+            sp.x + backX * approachDist,
+            approachY,
+            sp.z + backZ * approachDist
+          );
+          this.travelApproachCamLook.set(
+            sp.x - backX * 4,
+            sp.y + THREE.MathUtils.lerp(2.2, this.eyeHeight - 0.15, ease),
+            sp.z - backZ * 4
+          );
+          this.camera.position.copy(this.travelApproachCamPos);
+          this.camera.lookAt(this.travelApproachCamLook);
+          this.camera.fov = THREE.MathUtils.lerp(76, this.settings.fov, ease);
+          this.camera.updateProjectionMatrix();
+        }
+
+        if (state.progress >= 1 && session.chunksReady) {
+          this.finishDimensionalTravel();
+        }
+      } catch {
+        this.finishDimensionalTravel();
+      }
     } else if (isPlaying) {
       this.updateEffects(dt);
       this.updatePlayer(dt);
@@ -4016,7 +5271,8 @@ export class BlockverseEngine {
       this.world.updateChunksAround(
         this.playerPos,
         this.getRenderDistance(),
-        this.isSoftwareGl ? 1 : 2
+        this.isSoftwareGl ? 1 : 2,
+        this.playerVel
       );
 
       // Throttled sky-exposure probe (~10 Hz) for smooth cave & indoor lighting
@@ -4034,7 +5290,11 @@ export class BlockverseEngine {
         Math.floor(this.camera.position.y),
         Math.floor(this.camera.position.z)
       );
-      const underwaterTarget = isBlockLiquid(headBlockNow) ? 1 : 0;
+      const underwaterTarget = headBlockNow === BlockType.WATER ? 1 : 0;
+      const currentBiome = this.world.getBiomeAt(
+        Math.floor(this.playerPos.x),
+        Math.floor(this.playerPos.z)
+      );
 
       const heldItem =
         this.inventory[this.selectedHotbar]?.count > 0
@@ -4052,8 +5312,14 @@ export class BlockverseEngine {
         this.gameMode === 'survival',
         this.skyExposureTarget,
         underwaterTarget,
-        heldLightActive
+        heldLightActive,
+        currentBiome
       );
+      const eq = this.equipment;
+      const playerWearsGold = [eq.helmet, eq.chestplate, eq.leggings, eq.boots].some(
+        (s) => typeof s?.item === 'string' && s.item.includes('gold')
+      );
+      const lookDir = this.camera.getWorldDirection(new THREE.Vector3());
       this.creatures.update(
         dt,
         this.world,
@@ -4073,6 +5339,8 @@ export class BlockverseEngine {
               this.applyPotionEffect('poison', 6);
             } else if (effect === 'wither') {
               this.applyPotionEffect('poison', 5);
+            } else if (effect === 'fire' && this.gameMode === 'survival') {
+              this.burnTimer = Math.max(this.burnTimer, 3.2);
             }
           },
           onCreatureSound: (voice) => this.sound.playCreatureSound(voice),
@@ -4119,7 +5387,9 @@ export class BlockverseEngine {
           },
           onToast: (msg) => this.showToast(msg),
         },
-        this.gameMode
+        this.gameMode,
+        playerWearsGold,
+        lookDir
       );
 
       const px = Math.floor(this.camera.position.x);
@@ -4140,19 +5410,19 @@ export class BlockverseEngine {
       ];
       let waterHits = 0;
       for (const wb of waterSamples) {
-        if (isBlockLiquid(wb)) waterHits++;
+        if (wb === BlockType.WATER) waterHits++;
       }
       const nearWater = waterHits > 0;
       const hasWaterfall =
         nearWater &&
-        ((isBlockLiquid(this.world.getBlock(px + 3, py + 2, pz)) &&
-          isBlockLiquid(this.world.getBlock(px + 3, py + 1, pz))) ||
-          (isBlockLiquid(this.world.getBlock(px - 3, py + 2, pz)) &&
-            isBlockLiquid(this.world.getBlock(px - 3, py + 1, pz))) ||
-          (isBlockLiquid(this.world.getBlock(px, py + 2, pz + 3)) &&
-            isBlockLiquid(this.world.getBlock(px, py + 1, pz + 3))) ||
-          (isBlockLiquid(this.world.getBlock(px, py + 2, pz - 3)) &&
-            isBlockLiquid(this.world.getBlock(px, py + 1, pz - 3))));
+        ((this.world.getBlock(px + 3, py + 2, pz) === BlockType.WATER &&
+          this.world.getBlock(px + 3, py + 1, pz) === BlockType.WATER) ||
+          (this.world.getBlock(px - 3, py + 2, pz) === BlockType.WATER &&
+            this.world.getBlock(px - 3, py + 1, pz) === BlockType.WATER) ||
+          (this.world.getBlock(px, py + 2, pz + 3) === BlockType.WATER &&
+            this.world.getBlock(px, py + 1, pz + 3) === BlockType.WATER) ||
+          (this.world.getBlock(px, py + 2, pz - 3) === BlockType.WATER &&
+            this.world.getBlock(px, py + 1, pz - 3) === BlockType.WATER));
       const waterKind: 'none' | 'river' | 'ocean' | 'waterfall' = hasWaterfall
         ? 'waterfall'
         : waterHits >= 4
@@ -4160,7 +5430,7 @@ export class BlockverseEngine {
           : nearWater
             ? 'river'
             : 'none';
-      this.sound.updateAmbient(this.env.isRaining, isBlockLiquid(headBlock), true, {
+      this.sound.updateAmbient(this.env.isRaining, headBlock === BlockType.WATER, true, {
         isNight: this.env.isNight(),
         timeOfDay: this.env.timeOfDay,
         isUnderground,
@@ -4173,7 +5443,39 @@ export class BlockverseEngine {
       this.autoSaveAccum += dt;
       if (this.autoSaveAccum >= 15) {
         this.autoSaveAccum = 0;
-        this.saveNow(false);
+        if (!this.mpActive) {
+          this.saveNow(false);
+        }
+      }
+
+      // Animate local 3D model (visible in 3rd-person) and emit throttled multiplayer state
+      if (this.mpWaveTimer > 0) this.mpWaveTimer = Math.max(0, this.mpWaveTimer - dt);
+      if (this.mpHurtTimer > 0) this.mpHurtTimer = Math.max(0, this.mpHurtTimer - dt);
+      const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+      const isSwim = headBlock === BlockType.WATER;
+      const localAnim = this.computeLocalAnimState(horizSpeed, isSwim);
+      this.localPlayerModel?.updateAnimation(dt, localAnim, Math.max(0.7, horizSpeed / 4.2));
+      this.updateRemotePlayers(dt);
+
+      if (this.mpActive && this.mpHooks?.onMove) {
+        const heldSlot = this.inventory[this.selectedHotbar];
+        this.mpHooks.onMove({
+          x: this.playerPos.x,
+          y: this.playerPos.y,
+          z: this.playerPos.z,
+          yaw: this.yaw,
+          pitch: this.pitch,
+          vx: this.playerVel.x,
+          vy: this.playerVel.y,
+          vz: this.playerVel.z,
+          anim: localAnim,
+          sneaking: this.isCrouching(),
+          sprinting: this.isSprinting(),
+          swimming: isSwim,
+          heldItem: heldSlot?.item !== null && heldSlot?.item !== undefined ? String(heldSlot.item) : '',
+          offhandItem: this.equipment.offhand.item !== null ? String(this.equipment.offhand.item) : '',
+          dimension: this.activeDimension,
+        });
       }
     } else {
       this.sound.updateAmbient(false, false, false, {
@@ -4189,6 +5491,24 @@ export class BlockverseEngine {
       if (!this.menuReadyNotified) {
         this.menuReadyNotified = true;
         this.callbacks.onMenuSceneReady?.();
+      }
+    } else if (this.travelSession) {
+      const session = this.travelSession;
+      const st = session.lastFrameState;
+      if (st?.worldVisible && session.chunksReady && session.portalResult) {
+        // Dual-pass: Render the ACTUAL live destination VoxelWorld assembling radially,
+        // then clearDepth() and layer the flying hero & glowing Reality Fracture on top!
+        this.renderer.autoClear = false;
+        this.renderer.clear(true, true, true);
+        this.renderer.render(this.scene, this.camera);
+        this.renderer.clearDepth();
+        session.scene.setWorldBehindVisible(true, st.worldReveal01);
+        this.renderer.render(session.scene.scene, session.scene.camera);
+        this.renderer.autoClear = true;
+      } else {
+        this.renderer.autoClear = true;
+        session.scene.setWorldBehindVisible(false, 0);
+        this.renderer.render(session.scene.scene, session.scene.camera);
       }
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -4289,6 +5609,7 @@ export class BlockverseEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.menuShowcase?.resize(w, h);
+    this.travelSession?.scene.resize(w / h);
     this.renderer.setSize(w, h);
     this.applyRendererPixelRatio();
   };
@@ -4305,6 +5626,17 @@ export class BlockverseEngine {
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (e.repeat) return;
+
+    if (this.travelSession) {
+      if (
+        (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape') &&
+        hasCompletedDimensionalTravel() &&
+        this.travelSession.chunksReady
+      ) {
+        this.skipDimensionalTravel();
+      }
+      return;
+    }
 
     if (e.code === 'Escape' || e.code === 'KeyP') {
       if (this.screen === 'playing') {
@@ -4510,10 +5842,23 @@ export class BlockverseEngine {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
 
     this.clearDrops();
+    this.clearRemotePlayers();
+    this.localPlayerModel?.dispose();
+    this.localPlayerModel = null;
     this.sharedDropGeo.dispose();
     this.world?.dispose();
     this.creatures?.dispose();
     this.env?.dispose();
+    if (this.travelSession) {
+      try {
+        this.travelSession.flightAudio.stop();
+      } catch {
+        // Ignore
+      }
+      this.travelSession.scene.dispose();
+      this.travelSession = null;
+      this.renderer.autoClear = true;
+    }
     this.menuShowcase?.dispose();
     this.menuShowcase = null;
     this.sound.dispose();
@@ -5319,5 +6664,277 @@ export class BlockverseEngine {
       return true;
     }
     return false;
+  }
+
+  // =========================================================================
+  // Multiplayer, 3D Character Rig & 1P/3P Perspective Public API
+  // =========================================================================
+  public toggleCameraPerspective(): 'first' | 'third' {
+    this.cameraPerspective = this.cameraPerspective === 'first' ? 'third' : 'first';
+    this.syncCameraToPlayer(0);
+    return this.cameraPerspective;
+  }
+
+  public getCameraPerspective(): 'first' | 'third' {
+    return this.cameraPerspective;
+  }
+
+  public setLocalAppearance(appearance: PlayerAppearancePayload) {
+    this.localAppearance = appearance;
+    this.localPlayerModel?.setAppearance(appearance);
+  }
+
+  public triggerLocalWave() {
+    this.mpWaveTimer = 1.6;
+  }
+
+  public setMultiplayerHooks(
+    hooks: {
+      onMove?: (pkt: {
+        x: number;
+        y: number;
+        z: number;
+        yaw: number;
+        pitch: number;
+        vx: number;
+        vy: number;
+        vz: number;
+        anim: PlayerAnimState;
+        sneaking: boolean;
+        sprinting: boolean;
+        swimming: boolean;
+        heldItem: string;
+        offhandItem: string;
+        dimension: DimensionId;
+      }) => void;
+      onBlockEdit?: (
+        x: number,
+        y: number,
+        z: number,
+        blockId: number,
+        action: 'break' | 'place',
+        prevBlockId: number,
+        dimension: DimensionId
+      ) => void;
+      onPortalEnter?: (toDim: DimensionId, x: number, y: number, z: number) => void;
+      onPortalRegister?: (portal: PortalLinkRecord) => void;
+    } | null
+  ) {
+    this.mpHooks = hooks;
+    this.mpActive = Boolean(hooks);
+    if (!hooks) {
+      this.clearRemotePlayers();
+    }
+  }
+
+  public getDimension(): DimensionId {
+    return this.activeDimension;
+  }
+
+  public startMultiplayerWorld(seed: number, mode: GameMode, worldName: string) {
+    this.createNewWorld(seed, mode, worldName, false);
+    this.currentWorldId = null; // Strictly isolate from offline Singleplayer saves
+    this.mpActive = true;
+    this.clearRemotePlayers();
+  }
+
+  public exitMultiplayerWorld() {
+    this.mpActive = false;
+    this.mpHooks = null;
+    this.remotePlayerSnapshots = [];
+    this.clearRemotePlayers();
+    this.cameraPerspective = 'first';
+    this.thirdPersonDist = 0;
+  }
+
+  public getPlayerPositionSnapshot(): { x: number; y: number; z: number } {
+    return { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z };
+  }
+
+  public getVitalsSnapshot(): { hp: number; hunger: number; oxygen: number } {
+    return { hp: this.health, hunger: this.hunger, oxygen: this.oxygen };
+  }
+
+  public upsertRemotePortal(portal: PortalLinkRecord) {
+    this.upsertPortalRecord(portal);
+  }
+
+  public applyServerEditsSnapshot(
+    edits: Record<string, number>,
+    meta?: {
+      dimension?: DimensionId;
+      infernoEdits?: Record<string, number>;
+      portals?: PortalLinkRecord[];
+    }
+  ) {
+    const dim: DimensionId =
+      meta?.dimension === 'void'
+        ? 'void'
+        : meta?.dimension === 'inferno'
+          ? 'inferno'
+          : 'overworld';
+    if (Array.isArray(meta?.portals)) {
+      for (const p of meta!.portals) {
+        this.upsertPortalRecord(p);
+      }
+    }
+    if (meta?.infernoEdits) {
+      const merged = new Map<string, number>(this.dimensionData.inferno.modifiedBlocks);
+      for (const [k, v] of Object.entries(meta.infernoEdits)) {
+        merged.set(k, v);
+      }
+      this.dimensionData.inferno.modifiedBlocks = Array.from(merged.entries());
+    }
+    if (dim === this.activeDimension) {
+      for (const [key, blockId] of Object.entries(edits)) {
+        const [xs, ys, zs] = key.split(',');
+        const x = Number(xs);
+        const y = Number(ys);
+        const z = Number(zs);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+          this.world.setBlock(x, y, z, blockId as BlockType);
+        }
+      }
+    } else {
+      const merged = new Map<string, number>(this.dimensionData[dim].modifiedBlocks);
+      for (const [k, v] of Object.entries(edits)) {
+        merged.set(k, v);
+      }
+      this.dimensionData[dim].modifiedBlocks = Array.from(merged.entries());
+    }
+  }
+
+  public applyRemoteBlockEdit(
+    x: number,
+    y: number,
+    z: number,
+    blockId: number,
+    dimension: DimensionId = 'overworld'
+  ) {
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    if (dimension === this.activeDimension) {
+      this.world.setBlock(x, y, z, blockId as BlockType);
+    } else {
+      const key = `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
+      const bucket = this.dimensionData[dimension];
+      const map = new Map<string, number>(bucket.modifiedBlocks);
+      map.set(key, blockId);
+      bucket.modifiedBlocks = Array.from(map.entries());
+    }
+  }
+
+  public applyServerPositionCorrection(x: number, y: number, z: number) {
+    this.playerPos.set(x, y, z);
+    this.playerVel.set(0, 0, 0);
+  }
+
+  public applyServerDamage(amount: number, fromUsername: string) {
+    this.mpHurtTimer = 0.35;
+    this.damagePlayer(amount, 'mob', fromUsername);
+  }
+
+  public applyServerTime(worldTime: number, dayCount: number) {
+    if (Number.isFinite(worldTime)) this.env.timeOfDay = worldTime;
+    if (Number.isFinite(dayCount)) this.env.dayCount = dayCount;
+  }
+
+  public syncRemotePlayers(players: RemotePlayerSnapshot[], mySessionId: string) {
+    this.remotePlayerSnapshots = players;
+    const alive = new Set<string>();
+    for (const p of players) {
+      if (p.sessionId === mySessionId) continue;
+      alive.add(p.sessionId);
+      const apKey = JSON.stringify(p.appearance);
+      const sameDim = (p.dimension || 'overworld') === this.activeDimension;
+      let entry = this.remotePlayerMap.get(p.sessionId);
+      if (!entry) {
+        const model = createPlayerModel(p.appearance);
+        model.setUsername(p.username, p.speaking, p.muted, p.role);
+        model.setNameVisible(true);
+        model.root.position.set(p.x, p.y, p.z);
+        this.remotePlayersGroup.add(model.root);
+        entry = {
+          model,
+          targetPos: new THREE.Vector3(p.x, p.y, p.z),
+          curPos: new THREE.Vector3(p.x, p.y, p.z),
+          targetYaw: p.yaw,
+          curYaw: p.yaw,
+          anim: p.anim,
+          appearanceKey: apKey,
+          connected: p.connected,
+          speaking: p.speaking,
+          muted: p.muted,
+          role: p.role,
+          username: p.username,
+        };
+        this.remotePlayerMap.set(p.sessionId, entry);
+      } else {
+        entry.targetPos.set(p.x, p.y, p.z);
+        entry.targetYaw = p.yaw;
+        entry.anim = p.anim;
+        entry.connected = p.connected;
+        if (entry.appearanceKey !== apKey) {
+          entry.model.setAppearance(p.appearance);
+          entry.appearanceKey = apKey;
+        }
+        if (
+          entry.speaking !== p.speaking ||
+          entry.muted !== p.muted ||
+          entry.role !== p.role ||
+          entry.username !== p.username
+        ) {
+          entry.speaking = p.speaking;
+          entry.muted = p.muted;
+          entry.role = p.role;
+          entry.username = p.username;
+          entry.model.setUsername(p.username, p.speaking, p.muted, p.role);
+        }
+      }
+      entry.model.root.visible = p.connected && sameDim;
+    }
+
+    for (const [sid, entry] of this.remotePlayerMap) {
+      if (!alive.has(sid)) {
+        this.remotePlayersGroup.remove(entry.model.root);
+        entry.model.dispose();
+        this.remotePlayerMap.delete(sid);
+      }
+    }
+  }
+
+  private clearRemotePlayers() {
+    for (const [, entry] of this.remotePlayerMap) {
+      this.remotePlayersGroup.remove(entry.model.root);
+      entry.model.dispose();
+    }
+    this.remotePlayerMap.clear();
+  }
+
+  private updateRemotePlayers(dt: number) {
+    const smooth = Math.min(1, dt * 11);
+    for (const [, entry] of this.remotePlayerMap) {
+      const dist = entry.curPos.distanceTo(entry.targetPos);
+      entry.curPos.lerp(entry.targetPos, dist > 10 ? 1 : smooth);
+      let dYaw = entry.targetYaw - entry.curYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      entry.curYaw += dYaw * smooth;
+      entry.model.root.position.copy(entry.curPos);
+      entry.model.root.rotation.y = entry.curYaw + Math.PI;
+      entry.model.updateAnimation(dt, entry.anim, entry.anim === 'run' ? 1.3 : 1);
+    }
+  }
+
+  private computeLocalAnimState(horizSpeed: number, isSwim: boolean): PlayerAnimState {
+    if (this.health <= 0 || this.screen === 'dead') return 'death';
+    if (this.mpHurtTimer > 0) return 'hurt';
+    if (this.mpWaveTimer > 0) return 'wave';
+    if (this.swingProgress > 0.25) return this.miningProgress > 0.05 ? 'mine' : 'attack';
+    if (isSwim) return 'swim';
+    if (!this.onGround && !this.isFlying) return 'jump';
+    if (this.isCrouching()) return 'sneak';
+    if (horizSpeed > 5.0 || (this.isSprinting() && horizSpeed > 1.2)) return 'run';
+    if (horizSpeed > 0.35) return 'walk';
+    return 'idle';
   }
 }
