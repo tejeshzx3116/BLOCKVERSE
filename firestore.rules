@@ -249,10 +249,10 @@ service cloud.firestore {
         d.gameMode in ['survival', 'creative'] &&
         d.pvpEnabled is bool &&
         d.difficulty in ['peaceful', 'normal', 'hard'] &&
-        d.maxPlayers is number && d.maxPlayers >= 2 && d.maxPlayers <= 16 &&
+        d.maxPlayers is number && d.maxPlayers >= 2 && d.maxPlayers <= 20 &&
         isValidInviteCode(d.inviteCode) &&
-        d.memberUids is list && d.memberUids.size() >= 1 && d.memberUids.size() <= 16 &&
-        d.moderatorUids is list && d.moderatorUids.size() <= 16 &&
+        d.memberUids is list && d.memberUids.size() >= 1 && d.memberUids.size() <= 20 &&
+        d.moderatorUids is list && d.moderatorUids.size() <= 20 &&
         d.bannedUids is list && d.bannedUids.size() <= 64 &&
         d.ownerUid in d.memberUids &&
         d.worldTime is number && d.worldTime >= 0 &&
@@ -543,8 +543,12 @@ service cloud.firestore {
     match /worldInviteCodes/{code} {
       allow get: if isSignedIn() && isValidInviteCode(code);
       allow list: if false;
-      allow create, update: if isVerified() && isValidInviteCode(code) &&
+      allow create: if isVerified() && isValidInviteCode(code) &&
         isValidInviteCodeDoc(request.resource.data, code) &&
+        request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isVerified() && isValidInviteCode(code) &&
+        isValidInviteCodeDoc(request.resource.data, code) &&
+        resource.data.ownerUid == request.auth.uid &&
         request.resource.data.ownerUid == request.auth.uid;
       allow delete: if isVerified() && resource.data.ownerUid == request.auth.uid;
     }

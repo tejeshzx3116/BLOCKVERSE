@@ -1,3 +1,5 @@
+import crypto from 'crypto';
+
 // Shared server-side moderation, validation, anti-impersonation, and rate limiting.
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,18}$/;
@@ -117,7 +119,7 @@ export function generateInviteCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
   for (let i = 0; i < 6; i++) {
-    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    out += alphabet[crypto.randomInt(0, alphabet.length)];
   }
   return out;
 }

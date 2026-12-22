@@ -79,6 +79,10 @@ export function canBreakBlockInMode(
   if (mode === 'creative') {
     // Protect bottom bedrock boundary (y === 0) from accidental void holes while allowing full sculpting above
     if (blockType === BlockType.BEDROCK) return blockY > 0;
+    // Creative players can freely build, modify, and dismantle custom End Portals
+    if (blockType === BlockType.END_PORTAL_FRAME || blockType === BlockType.END_PORTAL) {
+      return true;
+    }
     return breakable;
   }
   return breakable;

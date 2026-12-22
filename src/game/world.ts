@@ -21,6 +21,16 @@ import {
   VoidColumnSample,
   VoidNoises,
 } from './voidGen';
+import {
+  createEndNoises,
+  END_ARRIVAL_SPAWN,
+  EndColumnSample,
+  EndNoises,
+  fillEndColumn,
+  populateEndStructures,
+  sampleEndColumn,
+} from './endGen';
+import { stampStrongholdInChunk } from './endPortal';
 import { BiomeType, BlockType, DimensionId } from './types';
 
 export const CHUNK_SIZE = 16;
@@ -45,6 +55,7 @@ interface Chunk {
   waterMesh: THREE.Mesh | null;
   lavaMesh: THREE.Mesh | null;
   portalMesh: THREE.Mesh | null;
+  endPortalMesh: THREE.Mesh | null;
   dirty: boolean;
 }
 
@@ -167,6 +178,8 @@ export class VoxelWorld {
   private islandNoise: SeededNoise;
   private infernoNoises: InfernoNoises | null = null;
   private voidNoises: VoidNoises | null = null;
+  private endNoises: EndNoises | null = null;
+  private exitPortalOpen = false;
 
   private chunks = new Map<string, Chunk>();
   private modifiedBlocks = new Map<string, BlockType>();
@@ -178,6 +191,10 @@ export class VoxelWorld {
   private lavaMaterial: THREE.MeshBasicMaterial;
   private portalMaterial: THREE.ShaderMaterial;
   private portalUniforms = {
+    uTime: { value: 0 },
+  };
+  private endPortalMaterial: THREE.ShaderMaterial;
+  private endPortalUniforms = {
     uTime: { value: 0 },
   };
   private waterTexture: THREE.CanvasTexture;
@@ -237,6 +254,8 @@ export class VoxelWorld {
       this.infernoNoises = createInfernoNoises(seed);
     } else if (dimension === 'void') {
       this.voidNoises = createVoidNoises(seed);
+    } else if (dimension === 'end') {
+      this.endNoises = createEndNoises(seed);
     }
     this.waterTexture = waterTexture ?? atlasTexture;
     this.lavaTexture = createAnimatedLavaTexture().texture;
@@ -283,6 +302,138 @@ export class VoxelWorld {
           col = mix(col, ember, clamp(ring * pulse * 0.95, 0.0, 1.0));
           float alpha = 0.62 + 0.24 * pulse;
           gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+
+    // Mesmerizing deep purple-black parallax starfield shader for End Portals
+    this.endPortalMaterial = new THREE.ShaderMaterial({
+      uniforms: this.endPortalUniforms,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        uniform float uTime;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float starLayer(vec2 uv, float scale, float speed) {
+          vec2 g = uv * scale + vec2(uTime * speed, -uTime * speed * 0.6);
+          vec2 id = floor(g);
+          vec2 f = fract(g) - 0.5;
+          float h = hash21(id);
+          float d = length(f - vec2(sin(h * 19.3) * 0.28, cos(h * 27.1) * 0.28));
+          float spark = smoothstep(0.11, 0.012, d) * step(0.84, h);
+          float twinkle = 0.65 + 0.35 * sin(uTime * (2.5 + h * 4.0) + h * 50.0);
+          return spark * twinkle;
+        }
+
+        void main() {
+          vec2 p = vWorldPos.xz * 0.35;
+          float t = uTime * 0.38;
+          float neb1 = sin(p.x * 2.1 + sin(p.y * 1.9 + t)) * 0.5 + 0.5;
+          float neb2 = cos(p.y * 2.6 - sin(p.x * 2.3 - t * 1.2)) * 0.5 + 0.5;
+          float swirl = neb1 * neb2;
+
+          vec3 abyss = vec3(0.025, 0.008, 0.065);
+          vec3 deepViolet = vec3(0.24, 0.05, 0.42);
+          vec3 cyanMist = vec3(0.09, 0.46, 0.52);
+
+          vec3 col = mix(abyss, deepViolet, swirl * 0.85);
+          col += cyanMist * pow(neb1 * (1.0 - neb2), 2.2) * 0.65;
+
+          // Parallax cosmic star layers
+          float s1 = starLayer(vWorldPos.xz, 3.2, 0.14);
+          float s2 = starLayer(vWorldPos.xz + 17.3, 6.1, -0.22);
+          float s3 = starLayer(vWorldPos.xz - 9.7, 9.5, 0.09);
+
+          col += vec3(0.86, 0.72, 1.0) * s1 * 1.25;
+          col += vec3(0.45, 0.96, 0.92) * s2 * 1.05;
+          col += vec3(1.0, 1.0, 1.0) * s3 * 0.7;
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+
+    // Mesmerizing deep purple-black parallax starfield shader for End Portals
+    this.endPortalMaterial = new THREE.ShaderMaterial({
+      uniforms: this.endPortalUniforms,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        uniform float uTime;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float starLayer(vec2 uv, float scale, float speed) {
+          vec2 g = uv * scale + vec2(uTime * speed, -uTime * speed * 0.6);
+          vec2 id = floor(g);
+          vec2 f = fract(g) - 0.5;
+          float h = hash21(id);
+          float d = length(f - vec2(sin(h * 19.3) * 0.28, cos(h * 27.1) * 0.28));
+          float spark = smoothstep(0.11, 0.012, d) * step(0.84, h);
+          float twinkle = 0.65 + 0.35 * sin(uTime * (2.5 + h * 4.0) + h * 50.0);
+          return spark * twinkle;
+        }
+
+        void main() {
+          vec2 p = vWorldPos.xz * 0.35;
+          float t = uTime * 0.38;
+          float neb1 = sin(p.x * 2.1 + sin(p.y * 1.9 + t)) * 0.5 + 0.5;
+          float neb2 = cos(p.y * 2.6 - sin(p.x * 2.3 - t * 1.2)) * 0.5 + 0.5;
+          float swirl = neb1 * neb2;
+
+          vec3 abyss = vec3(0.025, 0.008, 0.065);
+          vec3 deepViolet = vec3(0.24, 0.05, 0.42);
+          vec3 cyanMist = vec3(0.09, 0.46, 0.52);
+
+          vec3 col = mix(abyss, deepViolet, swirl * 0.85);
+          col += cyanMist * pow(neb1 * (1.0 - neb2), 2.2) * 0.65;
+
+          // Parallax cosmic star layers
+          float s1 = starLayer(vWorldPos.xz, 3.2, 0.14);
+          float s2 = starLayer(vWorldPos.xz + 17.3, 6.1, -0.22);
+          float s3 = starLayer(vWorldPos.xz - 9.7, 9.5, 0.09);
+
+          col += vec3(0.86, 0.72, 1.0) * s1 * 1.25;
+          col += vec3(0.45, 0.96, 0.92) * s2 * 1.05;
+          col += vec3(1.0, 1.0, 1.0) * s3 * 0.7;
+
+          gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
@@ -475,6 +626,8 @@ export class VoxelWorld {
   ) {
     const pulse = Math.sin(elapsedSec * 1.85);
     this.portalUniforms.uTime.value = elapsedSec;
+    this.endPortalUniforms.uTime.value = elapsedSec;
+    this.endPortalUniforms.uTime.value = elapsedSec;
     this.waterUniforms.uTime.value = this.animatedWater ? elapsedSec : 0;
     this.waterUniforms.uWaveAmp.value = this.animatedWater && this.waterWaves ? this.waterWaveAmp : 0;
     this.waterUniforms.uFresnelStrength.value = this.waterReflections ? this.waterFresnelStrength : 0;
@@ -681,6 +834,9 @@ export class VoxelWorld {
     if (this.dimension === 'void') {
       return 'Void Expanse';
     }
+    if (this.dimension === 'end') {
+      return 'The End';
+    }
     if (this.dimension === 'inferno' && this.infernoNoises) {
       return getInfernoBiomeFromClimate(sampleInfernoClimate(wx, wz, this.infernoNoises));
     }
@@ -768,6 +924,14 @@ export class VoxelWorld {
   public getTerrainHeight(wx: number, wz: number): number {
     if (this.dimension === 'void' && this.voidNoises) {
       const s = sampleVoidColumn(wx, wz, this.voidNoises);
+      return s.hasTerrain ? s.topY : 0;
+    }
+    if (this.dimension === 'end' && this.endNoises) {
+      const s = sampleEndColumn(wx, wz, this.endNoises);
+      return s.hasTerrain ? s.topY : 0;
+    }
+    if (this.dimension === 'end' && this.endNoises) {
+      const s = sampleEndColumn(wx, wz, this.endNoises);
       return s.hasTerrain ? s.topY : 0;
     }
     if (this.dimension === 'inferno' && this.infernoNoises) {
@@ -954,6 +1118,9 @@ export class VoxelWorld {
         }
       }
     }
+    if (this.dimension === 'end') {
+      return END_ARRIVAL_SPAWN.clone();
+    }
     const fallbackH = Math.max(WATER_LEVEL + 2, this.getTerrainHeight(0, 0));
     return new THREE.Vector3(0.5, fallbackH + 1.05, 0.5);
   }
@@ -1012,6 +1179,31 @@ export class VoxelWorld {
             new THREE.Vector3(gx + 0.5, gy + 0.65, gz + 0.5)
           );
         }
+      );
+    } else if (this.dimension === 'end' && this.endNoises) {
+      const en = this.endNoises;
+      const samples: EndColumnSample[] = new Array(CHUNK_SIZE * CHUNK_SIZE);
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const wx = baseX + lx;
+          const wz = baseZ + lz;
+          const s = sampleEndColumn(wx, wz, en);
+          samples[lz * CHUNK_SIZE + lx] = s;
+          heights[lz * CHUNK_SIZE + lx] = s.hasTerrain ? s.topY : 0;
+          biomes[lz * CHUNK_SIZE + lx] = 'The End';
+          fillEndColumn(blocks, VoxelWorld.index, lx, lz, wx, wz, s, en, CHUNK_HEIGHT);
+        }
+      }
+      populateEndStructures(
+        blocks,
+        VoxelWorld.index,
+        baseX,
+        baseZ,
+        samples,
+        en,
+        CHUNK_SIZE,
+        CHUNK_HEIGHT,
+        this.exitPortalOpen
       );
     } else if (this.dimension === 'inferno' && this.infernoNoises) {
       const inf = this.infernoNoises;
@@ -1385,9 +1577,9 @@ export class VoxelWorld {
     }
     }
 
-    // 2a. Deterministic macro-grid landmark structures (Overworld 16 biomes / Inferno 8 biomes; Void uses populateVoidStructures)
+    // 2a. Deterministic macro-grid landmark structures (Overworld 16 biomes / Inferno 8 biomes; Void & End use dedicated populators)
     const structBlocks =
-      this.dimension === 'void'
+      this.dimension === 'void' || this.dimension === 'end'
         ? []
         : getChunkStructureBlocks(cx, cz, {
             seed: this.seed,
@@ -1453,6 +1645,19 @@ export class VoxelWorld {
       }
     }
 
+    // 2c. Deterministic Overworld underground Stronghold End Portal Rooms
+    if (this.dimension === 'overworld') {
+      stampStrongholdInChunk(
+        this.seed,
+        blocks,
+        VoxelWorld.index,
+        baseX,
+        baseZ,
+        CHUNK_SIZE,
+        CHUNK_HEIGHT
+      );
+    }
+
     // 3. Apply any player-modified blocks in this chunk (preserves old worlds & player builds!)
     for (const [bKey, bVal] of this.modifiedBlocks.entries()) {
       const parts = bKey.split(',');
@@ -1477,6 +1682,7 @@ export class VoxelWorld {
       waterMesh: null,
       lavaMesh: null,
       portalMesh: null,
+      endPortalMesh: null,
       dirty: true,
     };
   }
@@ -1565,6 +1771,10 @@ export class VoxelWorld {
     const pUv: number[] = [];
     const pIdx: number[] = [];
 
+    const epPos: number[] = [];
+    const epUv: number[] = [];
+    const epIdx: number[] = [];
+
     const baseX = chunk.cx * CHUNK_SIZE;
     const baseZ = chunk.cz * CHUNK_SIZE;
     const blocks = chunk.blocks;
@@ -1573,6 +1783,7 @@ export class VoxelWorld {
     let wVertCount = 0;
     let lVertCount = 0;
     let pVertCount = 0;
+    let epVertCount = 0;
 
     for (let y = 0; y < CHUNK_HEIGHT; y++) {
       for (let lz = 0; lz < CHUNK_SIZE; lz++) {
@@ -1634,6 +1845,39 @@ export class VoxelWorld {
             pUv.push(0, 0, 1, 0, 1, 1, 0, 1);
             pIdx.push(pVertCount, pVertCount + 1, pVertCount + 2, pVertCount, pVertCount + 2, pVertCount + 3);
             pVertCount += 4;
+            continue;
+          }
+
+          // Animated horizontal End Portal starfield plane (sits flush inside 0.8125-tall frames)
+          if (type === BlockType.END_PORTAL) {
+            const py = y + 0.72;
+            epPos.push(lx, py, lz + 1, lx + 1, py, lz + 1, lx + 1, py, lz, lx, py, lz);
+            epUv.push(0, 0, 1, 0, 1, 1, 0, 1);
+            epIdx.push(epVertCount, epVertCount + 1, epVertCount + 2, epVertCount, epVertCount + 2, epVertCount + 3);
+            epVertCount += 4;
+            continue;
+          }
+
+          // End Portal Frame authentic 13/16-height pedestal block
+          if (type === BlockType.END_PORTAL_FRAME) {
+            const hTop = y + 0.8125;
+            for (let f = 0; f < FACES.length; f++) {
+              const face = FACES[f];
+              const [u0, v0, u1, v1] = getTileUVs(def.tiles[face.slot]);
+              for (let c = 0; c < 4; c++) {
+                const corner = face.corners[c];
+                const cy = corner[1] === 1 ? hTop : y;
+                oPos.push(lx + corner[0], cy, lz + corner[2]);
+                oNorm.push(face.dir[0], face.dir[1], face.dir[2]);
+                oUv.push(
+                  face.uvs[c][0] === 0 ? u0 : u1,
+                  face.uvs[c][1] === 0 ? v0 : v1
+                );
+                oCol.push(face.shade * 1.04, face.shade * 1.04, face.shade * 1.04);
+              }
+              oIdx.push(oVertCount, oVertCount + 1, oVertCount + 2, oVertCount, oVertCount + 2, oVertCount + 3);
+              oVertCount += 4;
+            }
             continue;
           }
 
@@ -1883,6 +2127,11 @@ export class VoxelWorld {
       chunk.portalMesh.geometry.dispose();
       chunk.portalMesh = null;
     }
+    if (chunk.endPortalMesh) {
+      this.group.remove(chunk.endPortalMesh);
+      chunk.endPortalMesh.geometry.dispose();
+      chunk.endPortalMesh = null;
+    }
 
     if (oPos.length > 0) {
       const geo = new THREE.BufferGeometry();
@@ -1943,6 +2192,20 @@ export class VoxelWorld {
       pMesh.renderOrder = 3;
       this.group.add(pMesh);
       chunk.portalMesh = pMesh;
+    }
+
+    if (epPos.length > 0) {
+      const epGeo = new THREE.BufferGeometry();
+      epGeo.setAttribute('position', new THREE.Float32BufferAttribute(epPos, 3));
+      epGeo.setAttribute('uv', new THREE.Float32BufferAttribute(epUv, 2));
+      epGeo.setIndex(epIdx);
+      epGeo.computeBoundingSphere();
+
+      const epMesh = new THREE.Mesh(epGeo, this.endPortalMaterial);
+      epMesh.position.set(baseX, 0, baseZ);
+      epMesh.renderOrder = 3;
+      this.group.add(epMesh);
+      chunk.endPortalMesh = epMesh;
     }
 
     chunk.dirty = false;
@@ -2025,6 +2288,10 @@ export class VoxelWorld {
         if (chunk.portalMesh) {
           this.group.remove(chunk.portalMesh);
           chunk.portalMesh.geometry.dispose();
+        }
+        if (chunk.endPortalMesh) {
+          this.group.remove(chunk.endPortalMesh);
+          chunk.endPortalMesh.geometry.dispose();
         }
         this.chunks.delete(key);
       }
@@ -2149,7 +2416,7 @@ export class VoxelWorld {
       for (const chunk of this.chunks.values()) {
         const baseX = chunk.cx * CHUNK_SIZE;
         const baseZ = chunk.cz * CHUNK_SIZE;
-        for (const m of [chunk.opaqueMesh, chunk.waterMesh, chunk.lavaMesh, chunk.portalMesh]) {
+        for (const m of [chunk.opaqueMesh, chunk.waterMesh, chunk.lavaMesh, chunk.portalMesh, chunk.endPortalMesh]) {
           if (!m) continue;
           m.position.set(baseX, 0, baseZ);
           m.scale.set(1, 1, 1);
@@ -2176,7 +2443,7 @@ export class VoxelWorld {
       const scaleY = Math.max(0.08, 0.12 + 0.88 * eased);
       const vis = local > 0.01;
 
-      for (const m of [chunk.opaqueMesh, chunk.waterMesh, chunk.lavaMesh, chunk.portalMesh]) {
+      for (const m of [chunk.opaqueMesh, chunk.waterMesh, chunk.lavaMesh, chunk.portalMesh, chunk.endPortalMesh]) {
         if (!m) continue;
         m.visible = vis;
         if (vis) {
@@ -2330,12 +2597,21 @@ export class VoxelWorld {
         this.group.remove(chunk.portalMesh);
         chunk.portalMesh.geometry.dispose();
       }
+      if (chunk.endPortalMesh) {
+        this.group.remove(chunk.endPortalMesh);
+        chunk.endPortalMesh.geometry.dispose();
+      }
     }
     this.chunks.clear();
     this.opaqueMaterial.dispose();
     this.waterMaterial.dispose();
     this.lavaMaterial.dispose();
     this.portalMaterial.dispose();
+    this.endPortalMaterial.dispose();
     this.lavaTexture.dispose();
+  }
+
+  public setExitPortalOpen(open: boolean) {
+    this.exitPortalOpen = open;
   }
 }

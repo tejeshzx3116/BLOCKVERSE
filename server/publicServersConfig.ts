@@ -83,7 +83,7 @@ export const PUBLIC_SERVERS: PublicServerDefinition[] = [
     gameMode: 'survival',
     pvpEnabled: false,
     difficulty: 'normal',
-    maxPlayers: 16,
+    maxPlayers: 20,
     seed: 33445566,
     featured: false,
     tags: ['Exploration', 'PvE'],

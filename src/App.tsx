@@ -44,6 +44,13 @@ import {
   savePrivateWorldChunkEdits,
 } from './game/multiplayer/worldRegistryService';
 import {
+  closeTeamOnServer,
+  kickTeamMemberOnServer,
+  leaveTeamOnServer,
+  TeamSnapshotData,
+  transferTeamLeaderOnServer,
+} from './game/multiplayer/teamService';
+import {
   createEmptyEquipment,
   createStarterInventory,
   deleteWorldById,
@@ -160,6 +167,7 @@ export default function App() {
   const [presenceMap, setPresenceMap] = useState<Map<string, LivePresenceEntry>>(() => new Map());
 
   const [activeMp, setActiveMp] = useState<ActiveMpLaunch | null>(null);
+  const [activeTeam, setActiveTeam] = useState<TeamSnapshotData | null>(null);
   const [mpConnState, setMpConnState] = useState<'connected' | 'reconnecting' | 'disconnected'>('connected');
   const [mpPlayers, setMpPlayers] = useState<RemotePlayerSnapshot[]>([]);
   const [mpChat, setMpChat] = useState<ChatMessagePacket[]>([]);
@@ -475,12 +483,31 @@ export default function App() {
             spawnZ: spawn.z,
             appearance: toAppearancePayload(wardrobe),
             initialEdits,
+            teamId: launch.teamId,
+            teamCode: launch.teamCode,
           },
           {
-            onWorldEditsSnapshot: (edits, meta) => engine.applyServerEditsSnapshot(edits, meta),
+            onWorldEditsSnapshot: (edits, meta) => {
+              engine.applyServerEditsSnapshot(edits, meta);
+              if (meta?.endState) engine.applyRemoteEndState(meta.endState);
+            },
             onPortalRegistered: (portal) => engine.upsertRemotePortal(portal),
+            onEndFrameFilled: (pkt) =>
+              engine.applyRemoteEndFrameFill(pkt.wx, pkt.wy, pkt.wz, pkt.facing),
+            onEndPortalLit: (pkt) =>
+              engine.applyRemoteEndPortalLit(pkt.portalKey, pkt.centerX, pkt.centerY, pkt.centerZ),
+            onEndStateSync: (st) => engine.applyRemoteEndState(st),
+            onEndEyeThrown: (pkt) =>
+              engine.applyRemoteEyeThrow(pkt.origin, pkt.dir, pkt.willBreak),
             onBlockUpdated: (pkt) => {
-              const dim = pkt.dimension === 'inferno' ? 'inferno' : 'overworld';
+              const dim =
+                pkt.dimension === 'end'
+                  ? 'end'
+                  : pkt.dimension === 'void'
+                    ? 'void'
+                    : pkt.dimension === 'inferno'
+                      ? 'inferno'
+                      : 'overworld';
               if (pkt.byUid !== profile.uid) {
                 engine.applyRemoteBlockEdit(pkt.x, pkt.y, pkt.z, pkt.blockId, dim);
               }
@@ -489,7 +516,14 @@ export default function App() {
               }
             },
             onBlockRejected: (pkt) => {
-              const dim = pkt.dimension === 'inferno' ? 'inferno' : 'overworld';
+              const dim =
+                pkt.dimension === 'end'
+                  ? 'end'
+                  : pkt.dimension === 'void'
+                    ? 'void'
+                    : pkt.dimension === 'inferno'
+                      ? 'inferno'
+                      : 'overworld';
               engine.applyRemoteBlockEdit(pkt.x, pkt.y, pkt.z, pkt.restoreBlockId, dim);
             },
             onChatMessage: (msg) => {
@@ -501,8 +535,19 @@ export default function App() {
             onPositionCorrect: (pos) => {
               engine.applyServerPositionCorrection(pos.x, pos.y, pos.z);
             },
-            onKicked: () => {
+            onKicked: (reason) => {
+              setInviteToast(reason || 'Disconnected from session.');
+              window.setTimeout(() => setInviteToast(null), 5000);
+              setActiveTeam(null);
               void handleLeaveMultiplayer();
+            },
+            onTeamUpdated: (tm) => {
+              setActiveTeam(tm);
+            },
+            onTeamClosed: (pkt) => {
+              setActiveTeam(null);
+              setInviteToast(pkt.reason || 'Team session closed.');
+              window.setTimeout(() => setInviteToast(null), 5500);
             },
             onConnectionState: (st) => {
               setMpConnState(st);
@@ -534,6 +579,12 @@ export default function App() {
           },
           onPortalEnter: (toDim, x, y, z) => mp.sendPortalEnter(toDim, x, y, z),
           onPortalRegister: (portal) => mp.sendPortalRegister(portal),
+          onEndFrameFill: (wx, wy, wz, facing) => mp.sendEndFrameFill(wx, wy, wz, facing),
+          onEndPortalLit: (portalKey, cx, cy, cz) => mp.sendEndPortalLit(portalKey, cx, cy, cz),
+          onEndCrystalBreak: (index) => mp.sendEndCrystalBreak(index),
+          onEndDragonHit: (hp, phase, pos, yaw) => mp.sendEndDragonHit(hp, phase, pos, yaw),
+          onEndDragonDefeat: () => mp.sendEndDragonDefeat(),
+          onEndEyeThrow: (origin, dir, willBreak) => mp.sendEndEyeThrow(origin, dir, willBreak),
         });
 
         // Periodically flush private world block deltas to Firestore
@@ -728,6 +779,65 @@ export default function App() {
                 void submitReport(profile, uid, uname, activeMp.worldId, cat, details);
               }}
               onLeaveMultiplayer={() => void handleLeaveMultiplayer()}
+              activeTeam={activeTeam}
+              onLeaveTeam={
+                activeTeam
+                  ? () => {
+                      void leaveTeamOnServer(activeTeam.teamId)
+                        .then((res) => {
+                          setActiveTeam(null);
+                          setInviteToast(
+                            res.closed ? 'Team closed and code retired.' : 'You left the team.'
+                          );
+                          window.setTimeout(() => setInviteToast(null), 4000);
+                        })
+                        .catch((err) => {
+                          setInviteToast(err instanceof Error ? err.message : 'Could not leave team.');
+                          window.setTimeout(() => setInviteToast(null), 4000);
+                        });
+                    }
+                  : undefined
+              }
+              onKickTeamMember={
+                activeTeam
+                  ? (targetUid) => {
+                      void kickTeamMemberOnServer(activeTeam.teamId, targetUid)
+                        .then((updated) => setActiveTeam(updated))
+                        .catch((err) => {
+                          setInviteToast(err instanceof Error ? err.message : 'Could not remove member.');
+                          window.setTimeout(() => setInviteToast(null), 4000);
+                        });
+                    }
+                  : undefined
+              }
+              onTransferTeamLeader={
+                activeTeam
+                  ? (targetUid) => {
+                      void transferTeamLeaderOnServer(activeTeam.teamId, targetUid)
+                        .then((updated) => setActiveTeam(updated))
+                        .catch((err) => {
+                          setInviteToast(err instanceof Error ? err.message : 'Could not transfer leader.');
+                          window.setTimeout(() => setInviteToast(null), 4000);
+                        });
+                    }
+                  : undefined
+              }
+              onCloseTeam={
+                activeTeam
+                  ? () => {
+                      void closeTeamOnServer(activeTeam.teamId)
+                        .then(() => {
+                          setActiveTeam(null);
+                          setInviteToast('Team session closed and code expired.');
+                          window.setTimeout(() => setInviteToast(null), 4500);
+                        })
+                        .catch((err) => {
+                          setInviteToast(err instanceof Error ? err.message : 'Could not close team.');
+                          window.setTimeout(() => setInviteToast(null), 4000);
+                        });
+                    }
+                  : undefined
+              }
             />
           )}
         </>
@@ -946,11 +1056,13 @@ export default function App() {
         onClose={() => setShowFriends(false)}
       />
 
-      {/* Multiplayer Hub: Public Server Browser & Private Worlds */}
+      {/* Multiplayer Hub: Public Server Browser, Private Worlds & Team Codes */}
       <MultiplayerModal
         open={showMultiplayer}
         profile={profile}
         initialJoinCode={inviteJoinCode}
+        activeTeam={activeTeam}
+        onTeamChange={setActiveTeam}
         onLaunchMultiplayer={(launch) => void handleLaunchMultiplayer(launch)}
         onInvitePing={(toUid, worldId, worldName, code) =>
           mpClientRef.current?.pingWorldInvite(toUid, worldId, worldName, code)

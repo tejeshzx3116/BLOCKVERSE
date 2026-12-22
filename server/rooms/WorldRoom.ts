@@ -12,19 +12,25 @@ import {
 } from '../moderation.ts';
 import { getPublicServerDef } from '../publicServersConfig.ts';
 import { PlayerAppearanceState, PlayerState, WorldMobState, WorldRoomState } from '../schemas.ts';
+import { sharedTeamRegistry, MAX_TEAM_SIZE, TeamSnapshot } from '../teamRegistry.ts';
 
 const BEDROCK_BLOCK_ID = 17;
 const INFERNO_PORTAL_BLOCK_ID = 111;
-const MAX_BLOCK_ID = 140;
+const END_PORTAL_FRAME_BLOCK_ID = 149;
+const END_PORTAL_BLOCK_ID = 150;
+const MAX_BLOCK_ID = 156; // Includes Void (141-148) and End (149-156) blocks
 const MAX_INTERACT_DIST_SQ = 7.5 * 7.5; // Generous reach with latency cushion
 const MAX_PORTAL_DIST_SQ = 18 * 18; // Allows lighting/collapsing taller Obsidian portal frames
 const MAX_MOVE_STEP = 14; // Per-tick anti-teleport clamp
 const MAX_PORTAL_RECORDS = 200;
 
-type DimensionId = 'overworld' | 'inferno';
+type DimensionId = 'overworld' | 'inferno' | 'void' | 'end';
 
 function sanitizeDimension(value: unknown): DimensionId {
-  return value === 'inferno' ? 'inferno' : 'overworld';
+  if (value === 'inferno') return 'inferno';
+  if (value === 'void') return 'void';
+  if (value === 'end') return 'end';
+  return 'overworld';
 }
 
 interface ServerPortalRecord {
@@ -92,6 +98,10 @@ interface WorldJoinOptions {
   appearance?: JoinAppearance;
   initialEdits?: Record<string, number>;
   initialInfernoEdits?: Record<string, number>;
+  initialVoidEdits?: Record<string, number>;
+  initialEndEdits?: Record<string, number>;
+  teamId?: string;
+  teamCode?: string;
 }
 
 interface WorldAuthData {
@@ -102,6 +112,8 @@ interface WorldAuthData {
   spawnX: number;
   spawnY: number;
   spawnZ: number;
+  teamId?: string;
+  teamCode?: string;
 }
 
 interface LiveMobRecord {
@@ -128,9 +140,30 @@ export function setWorldServerCallbacks(cb: WorldServerCallbacks) {
 }
 
 const activePlayerCounts = new Map<string, number>();
+const activeWorldRooms = new Set<WorldRoom>();
+
 export function getActiveWorldPlayerCount(worldId: string): number {
   return activePlayerCounts.get(worldId) || 0;
 }
+
+// Forward authoritative team lifecycle events to connected WorldRoom clients
+sharedTeamRegistry.setHooks({
+  onUpdated: (team: TeamSnapshot) => {
+    for (const room of activeWorldRooms) {
+      room.notifyTeamUpdated(team);
+    }
+  },
+  onClosed: (teamId: string, _code: string, reason: string) => {
+    for (const room of activeWorldRooms) {
+      room.notifyTeamClosed(teamId, reason);
+    }
+  },
+  onMemberKicked: (teamId: string, targetUid: string, reason: string) => {
+    for (const room of activeWorldRooms) {
+      room.disconnectKickedTeamMember(teamId, targetUid, reason);
+    }
+  },
+});
 
 export class WorldRoom extends Room<{ state: WorldRoomState }> {
   maxClients = 24;
@@ -139,11 +172,24 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
   // Authoritative sparse world block edits ("x,y,z" -> blockId) per dimension
   protected modifiedBlocks = new Map<string, number>();
   protected infernoModifiedBlocks = new Map<string, number>();
+  protected voidModifiedBlocks = new Map<string, number>();
+  protected endModifiedBlocks = new Map<string, number>();
+  protected endPortalFrames = new Map<string, { facing: 'north' | 'south' | 'east' | 'west'; hasEye: boolean }>();
+  protected endPortalActivated = false;
+  protected endActivePortalKey: string | null = null;
+  protected endDragonHp = 200;
+  protected endDragonPhase: 'orbit' | 'dive' | 'perch' | 'dying' | 'dead' = 'orbit';
+  protected endDragonDefeated = false;
+  protected endDragonPos = { x: 0, y: 86, z: -22 };
+  protected endDragonYaw = 0;
+  protected endDestroyedCrystals = new Set<number>();
+  protected endDragonEggCollected = false;
   protected portals: ServerPortalRecord[] = [];
   protected bannedUids = new Set<string>();
   protected mutedUids = new Set<string>();
   protected moderatorUids = new Set<string>();
   protected ownerUid = '';
+  protected teamIdBySession = new Map<string, string>();
 
   // Anti-duplication transaction ledger (per session + recent txIds)
   protected processedTxIds = new Set<string>();
@@ -198,8 +244,14 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
     const state = new WorldRoomState();
     state.isPrivate = !isPublic;
 
+    const boundTeam =
+      typeof options.teamId === 'string' && options.teamId
+        ? sharedTeamRegistry.getTeamById(options.teamId)
+        : null;
+
     if (isPublic) {
-      const def = getPublicServerDef(String(options.worldId || ''));
+      const targetWorldId = boundTeam?.destinationKind === 'public' ? boundTeam.worldId : String(options.worldId || '');
+      const def = getPublicServerDef(targetWorldId);
       if (!def) {
         throw new Error('Unknown public server');
       }
@@ -219,27 +271,38 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
         gameMode: def.gameMode,
       });
     } else {
-      const wid = sanitizeCosmeticId(options.worldId, `pw_${Date.now()}`);
+      const wid = sanitizeCosmeticId(boundTeam ? boundTeam.worldId : options.worldId, `pw_${Date.now()}`);
       this.serverId = wid;
       state.worldId = wid;
-      state.worldName = sanitizeText(options.worldName || 'Private World', 48) || 'Private World';
-      state.seed = Math.floor(clampNumber(options.seed, -2147483000, 2147483000, 424242));
-      state.gameMode = options.gameMode === 'creative' ? 'creative' : 'survival';
-      state.pvpEnabled = Boolean(options.pvpEnabled);
-      state.difficulty =
-        options.difficulty === 'peaceful' || options.difficulty === 'hard'
-          ? options.difficulty
-          : 'normal';
-      state.maxPlayers = Math.floor(clampNumber(options.maxPlayers, 2, 16, 8));
+      state.worldName =
+        sanitizeText((boundTeam ? boundTeam.worldName : options.worldName) || 'Private World', 48) ||
+        'Private World';
+      state.seed = Math.floor(
+        clampNumber(boundTeam ? boundTeam.seed : options.seed, -2147483000, 2147483000, 424242)
+      );
+      const gm = boundTeam ? boundTeam.gameMode : options.gameMode;
+      state.gameMode = gm === 'creative' ? 'creative' : 'survival';
+      state.pvpEnabled = boundTeam ? boundTeam.pvpEnabled : Boolean(options.pvpEnabled);
+      const diff = boundTeam ? boundTeam.difficulty : options.difficulty;
+      state.difficulty = diff === 'peaceful' || diff === 'hard' ? diff : 'normal';
+      state.maxPlayers = Math.floor(
+        clampNumber(boundTeam ? boundTeam.maxPlayers : options.maxPlayers, 2, MAX_TEAM_SIZE, 20)
+      );
       this.maxClients = state.maxPlayers;
-      this.ownerUid = typeof options.ownerUid === 'string' ? options.ownerUid : '';
-      if (Array.isArray(options.moderatorUids)) {
-        for (const u of options.moderatorUids) {
+      this.ownerUid = boundTeam
+        ? boundTeam.ownerUid
+        : typeof options.ownerUid === 'string'
+          ? options.ownerUid
+          : '';
+      const modSource = boundTeam ? boundTeam.moderatorUids : options.moderatorUids;
+      if (Array.isArray(modSource)) {
+        for (const u of modSource) {
           if (typeof u === 'string') this.moderatorUids.add(u);
         }
       }
-      if (Array.isArray(options.bannedUids)) {
-        for (const u of options.bannedUids) {
+      const banSource = boundTeam ? boundTeam.bannedUids : options.bannedUids;
+      if (Array.isArray(banSource)) {
+        for (const u of banSource) {
           if (typeof u === 'string') this.bannedUids.add(u);
         }
       }
@@ -263,6 +326,36 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
           }
         }
       }
+      if (options.initialVoidEdits && typeof options.initialVoidEdits === 'object') {
+        let count = 0;
+        for (const [k, v] of Object.entries(options.initialVoidEdits)) {
+          if (count > 25000) break;
+          if (/^-?\d+,-?\d+,-?\d+$/.test(k) && typeof v === 'number' && v >= 0 && v <= MAX_BLOCK_ID) {
+            this.voidModifiedBlocks.set(k, Math.floor(v));
+            count++;
+          }
+        }
+      }
+      if (options.initialEndEdits && typeof options.initialEndEdits === 'object') {
+        let count = 0;
+        for (const [k, v] of Object.entries(options.initialEndEdits)) {
+          if (count > 25000) break;
+          if (/^-?\d+,-?\d+,-?\d+$/.test(k) && typeof v === 'number' && v >= 0 && v <= MAX_BLOCK_ID) {
+            this.endModifiedBlocks.set(k, Math.floor(v));
+            count++;
+          }
+        }
+      }
+      if (options.initialEndEdits && typeof options.initialEndEdits === 'object') {
+        let count = 0;
+        for (const [k, v] of Object.entries(options.initialEndEdits)) {
+          if (count > 25000) break;
+          if (/^-?\d+,-?\d+,-?\d+$/.test(k) && typeof v === 'number' && v >= 0 && v <= MAX_BLOCK_ID) {
+            this.endModifiedBlocks.set(k, Math.floor(v));
+            count++;
+          }
+        }
+      }
       this.setMetadata({
         isPublic: false,
         worldId: wid,
@@ -273,9 +366,43 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
     this.setState(state);
     this.seedAmbientMobs();
     this.registerHandlers();
+    activeWorldRooms.add(this);
 
     // Server authoritative simulation loop (10 Hz for time + gentle ambient mobs)
     this.setSimulationInterval((dtMs) => this.stepSimulation(dtMs / 1000), 100);
+  }
+
+  public notifyTeamUpdated(team: TeamSnapshot) {
+    if (team.worldId !== this.state.worldId) return;
+    for (const c of this.clients) {
+      if (this.teamIdBySession.get(c.sessionId) === team.teamId) {
+        c.send('team_updated', { team });
+      }
+    }
+  }
+
+  public notifyTeamClosed(teamId: string, reason: string) {
+    for (const c of this.clients) {
+      if (this.teamIdBySession.get(c.sessionId) === teamId) {
+        c.send('team_closed', { teamId, reason });
+        this.teamIdBySession.delete(c.sessionId);
+        // Disconnect from private team-locked rooms; public server players may stay notified
+        if (!this.isPublic) {
+          c.leave(CloseCode.CONSENTED);
+        }
+      }
+    }
+  }
+
+  public disconnectKickedTeamMember(teamId: string, targetUid: string, reason: string) {
+    for (const c of this.clients) {
+      const auth = c.userData as WorldAuthData | undefined;
+      if (auth && auth.uid === targetUid && this.teamIdBySession.get(c.sessionId) === teamId) {
+        this.teamIdBySession.delete(c.sessionId);
+        c.send('kicked', { reason });
+        c.leave(CloseCode.CONSENTED);
+      }
+    }
   }
 
   protected seedAmbientMobs() {
@@ -372,7 +499,25 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
   }
 
   protected getBlockMapForDimension(dim: DimensionId): Map<string, number> {
-    return dim === 'inferno' ? this.infernoModifiedBlocks : this.modifiedBlocks;
+    if (dim === 'inferno') return this.infernoModifiedBlocks;
+    if (dim === 'void') return this.voidModifiedBlocks;
+    if (dim === 'end') return this.endModifiedBlocks;
+    return this.modifiedBlocks;
+  }
+
+  protected serializeEndState() {
+    return {
+      portalFrames: Array.from(this.endPortalFrames.entries()),
+      endPortalActivated: this.endPortalActivated,
+      activePortalKey: this.endActivePortalKey,
+      hp: this.endDragonHp,
+      phase: this.endDragonPhase,
+      defeated: this.endDragonDefeated,
+      pos: { ...this.endDragonPos },
+      yaw: this.endDragonYaw,
+      destroyedCrystals: Array.from(this.endDestroyedCrystals),
+      dragonEggCollected: this.endDragonEggCollected,
+    };
   }
 
   protected serializeEdits(map: Map<string, number>): Record<string, number> {
@@ -442,6 +587,17 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
         if (typeof payload?.offhandItem === 'string') {
           p.offhandItem = payload.offhandItem.slice(0, 48);
         }
+        const teamId = this.teamIdBySession.get(client.sessionId);
+        if (teamId) {
+          sharedTeamRegistry.updateMemberPosition(
+            teamId,
+            p.uid,
+            p.x,
+            p.y,
+            p.z,
+            sanitizeDimension(p.dimension)
+          );
+        }
       }
     );
 
@@ -510,10 +666,13 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
           return;
         }
 
-        // Prevent breaking bedrock (except creative owner/mod)
+        // Prevent breaking bedrock or authentic Stronghold End Portal Frames/surfaces
         if (
           action === 'break' &&
-          (y === 0 || payload?.prevBlockId === BEDROCK_BLOCK_ID) &&
+          (y === 0 ||
+            payload?.prevBlockId === BEDROCK_BLOCK_ID ||
+            payload?.prevBlockId === END_PORTAL_FRAME_BLOCK_ID ||
+            payload?.prevBlockId === END_PORTAL_BLOCK_ID) &&
           this.state.gameMode !== 'creative'
         ) {
           client.send('block_reject', {
@@ -521,7 +680,12 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
             x,
             y,
             z,
-            restoreBlockId: BEDROCK_BLOCK_ID,
+            restoreBlockId:
+              payload?.prevBlockId === END_PORTAL_FRAME_BLOCK_ID
+                ? END_PORTAL_FRAME_BLOCK_ID
+                : payload?.prevBlockId === END_PORTAL_BLOCK_ID
+                  ? END_PORTAL_BLOCK_ID
+                  : BEDROCK_BLOCK_ID,
             reason: 'unbreakable',
           });
           return;
@@ -532,7 +696,10 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
         const dy = y + 0.5 - (p.y + 1.2);
         const dz = z + 0.5 - p.z;
         const isPortalBlockEdit =
-          blockId === INFERNO_PORTAL_BLOCK_ID || payload?.prevBlockId === INFERNO_PORTAL_BLOCK_ID;
+          blockId === INFERNO_PORTAL_BLOCK_ID ||
+          payload?.prevBlockId === INFERNO_PORTAL_BLOCK_ID ||
+          blockId === END_PORTAL_BLOCK_ID ||
+          payload?.prevBlockId === END_PORTAL_BLOCK_ID;
         const maxDistSq = isPortalBlockEdit ? MAX_PORTAL_DIST_SQ : MAX_INTERACT_DIST_SQ;
         if (dx * dx + dy * dy + dz * dz > maxDistSq) {
           client.send('block_reject', {
@@ -591,6 +758,10 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
         p.x = clampNumber(payload?.x, -40000, 40000, 0);
         p.y = clampNumber(payload?.y, 1, 200, 42);
         p.z = clampNumber(payload?.z, -40000, 40000, 0);
+        const teamId = this.teamIdBySession.get(client.sessionId);
+        if (teamId) {
+          sharedTeamRegistry.updateMemberPosition(teamId, p.uid, p.x, p.y, p.z, sanitizeDimension(p.dimension));
+        }
         this.broadcast('player_respawn', {
           sessionId: client.sessionId,
           uid: p.uid,
@@ -860,11 +1031,14 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
         dimension: dim,
         edits: this.serializeEdits(this.getBlockMapForDimension(dim)),
         infernoEdits: this.serializeEdits(this.infernoModifiedBlocks),
+        voidEdits: this.serializeEdits(this.voidModifiedBlocks),
+        endEdits: this.serializeEdits(this.endModifiedBlocks),
+        endState: this.serializeEndState(),
         portals: this.portals,
       });
     });
 
-    // 12. Dimension transition via activated Obsidian portal (1:8 coordinate scaling safe)
+    // 12. Dimension transition via activated portal (supports Overworld, Inferno, Void)
     this.onMessage(
       'portal:enter',
       (
@@ -884,10 +1058,17 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
         p.vx = 0;
         p.vy = 0;
         p.vz = 0;
+        const teamId = this.teamIdBySession.get(client.sessionId);
+        if (teamId) {
+          sharedTeamRegistry.updateMemberPosition(teamId, p.uid, nx, ny, nz, toDim);
+        }
         client.send('world_edits_snapshot', {
           dimension: toDim,
           edits: this.serializeEdits(this.getBlockMapForDimension(toDim)),
           infernoEdits: this.serializeEdits(this.infernoModifiedBlocks),
+          voidEdits: this.serializeEdits(this.voidModifiedBlocks),
+          endEdits: this.serializeEdits(this.endModifiedBlocks),
+          endState: this.serializeEndState(),
           portals: this.portals,
         });
         this.broadcast('player_dimension', {
@@ -912,7 +1093,12 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
       const axis: 'x' | 'z' = payload?.axis === 'z' ? 'z' : 'x';
 
       const rec: ServerPortalRecord = { id, dim, x, y, z, axis };
-      if (payload?.linkedDim === 'overworld' || payload?.linkedDim === 'inferno') {
+      if (
+        payload?.linkedDim === 'overworld' ||
+        payload?.linkedDim === 'inferno' ||
+        payload?.linkedDim === 'void' ||
+        payload?.linkedDim === 'end'
+      ) {
         rec.linkedDim = payload.linkedDim;
         if (Number.isFinite(payload.linkedX)) rec.linkedX = clampNumber(payload.linkedX, -40000, 40000, 0);
         if (Number.isFinite(payload.linkedY)) rec.linkedY = clampNumber(payload.linkedY, 0, 250, 0);
@@ -930,6 +1116,138 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
       }
       this.broadcast('portal_registered', rec);
     });
+
+    // 14. End Portal & Ender Dragon synchronized events
+    this.onMessage(
+      'end:frame_fill',
+      (client, payload: { wx?: number; wy?: number; wz?: number; facing?: string }) => {
+        const p = this.state.players.get(client.sessionId);
+        if (!p || !this.blockLimiter.allow(p.uid)) return;
+        const wx = Math.floor(Number(payload?.wx));
+        const wy = Math.floor(Number(payload?.wy));
+        const wz = Math.floor(Number(payload?.wz));
+        if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return;
+        const facing: 'north' | 'south' | 'east' | 'west' =
+          payload?.facing === 'south' || payload?.facing === 'east' || payload?.facing === 'west'
+            ? payload.facing
+            : 'north';
+        const key = `${wx},${wy},${wz}`;
+        this.endPortalFrames.set(key, { facing, hasEye: true });
+        this.broadcast('end_frame_filled', { wx, wy, wz, facing }, { except: client });
+      }
+    );
+
+    this.onMessage(
+      'end:portal_lit',
+      (
+        client,
+        payload: { portalKey?: string; centerX?: number; centerY?: number; centerZ?: number }
+      ) => {
+        const p = this.state.players.get(client.sessionId);
+        if (!p || !this.blockLimiter.allow(p.uid)) return;
+        const cx = Math.floor(Number(payload?.centerX));
+        const cy = Math.floor(Number(payload?.centerY));
+        const cz = Math.floor(Number(payload?.centerZ));
+        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) return;
+        this.endPortalActivated = true;
+        this.endActivePortalKey = sanitizeText(String(payload?.portalKey || `${cx},${cy},${cz}`), 60);
+        const dimMap = this.getBlockMapForDimension(sanitizeDimension(p.dimension));
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            dimMap.set(`${cx + dx},${cy},${cz + dz}`, END_PORTAL_BLOCK_ID);
+          }
+        }
+        this.broadcast(
+          'end_portal_lit',
+          { portalKey: this.endActivePortalKey, centerX: cx, centerY: cy, centerZ: cz },
+          { except: client }
+        );
+      }
+    );
+
+    this.onMessage('end:crystal_break', (client, payload: { index?: number }) => {
+      const idx = Math.floor(Number(payload?.index));
+      if (!Number.isFinite(idx) || idx < 0 || idx > 12) return;
+      this.endDestroyedCrystals.add(idx);
+      this.broadcast('end_state_sync', this.serializeEndState(), { except: client });
+    });
+
+    this.onMessage(
+      'end:dragon_hit',
+      (
+        client,
+        payload: {
+          hp?: number;
+          phase?: string;
+          pos?: { x?: number; y?: number; z?: number };
+          yaw?: number;
+        }
+      ) => {
+        if (this.endDragonDefeated) return;
+        if (Number.isFinite(payload?.hp)) {
+          this.endDragonHp = Math.max(0, Math.min(200, Math.floor(Number(payload.hp))));
+        }
+        if (
+          payload?.phase === 'orbit' ||
+          payload?.phase === 'dive' ||
+          payload?.phase === 'perch' ||
+          payload?.phase === 'dying' ||
+          payload?.phase === 'dead'
+        ) {
+          this.endDragonPhase = payload.phase;
+        }
+        if (payload?.pos && Number.isFinite(payload.pos.x) && Number.isFinite(payload.pos.y) && Number.isFinite(payload.pos.z)) {
+          this.endDragonPos = {
+            x: clampNumber(payload.pos.x, -400, 400, 0),
+            y: clampNumber(payload.pos.y, 0, 220, 86),
+            z: clampNumber(payload.pos.z, -400, 400, 0),
+          };
+        }
+        if (Number.isFinite(payload?.yaw)) {
+          this.endDragonYaw = clampNumber(payload.yaw, -Math.PI * 2, Math.PI * 2, 0);
+        }
+        this.broadcast('end_state_sync', this.serializeEndState(), { except: client });
+      }
+    );
+
+    this.onMessage('end:dragon_defeat', (client) => {
+      if (this.endDragonDefeated) return;
+      this.endDragonDefeated = true;
+      this.endDragonHp = 0;
+      this.endDragonPhase = 'dead';
+      this.broadcast('end_state_sync', this.serializeEndState(), { except: client });
+    });
+
+    this.onMessage(
+      'end:eye_throw',
+      (
+        client,
+        payload: {
+          origin?: { x?: number; y?: number; z?: number };
+          dir?: { x?: number; y?: number; z?: number };
+          willBreak?: boolean;
+        }
+      ) => {
+        if (!payload?.origin || !payload?.dir) return;
+        this.broadcast(
+          'end_eye_thrown',
+          {
+            origin: {
+              x: clampNumber(payload.origin.x, -40000, 40000, 0),
+              y: clampNumber(payload.origin.y, 0, 250, 64),
+              z: clampNumber(payload.origin.z, -40000, 40000, 0),
+            },
+            dir: {
+              x: clampNumber(payload.dir.x, -2, 2, 0),
+              y: clampNumber(payload.dir.y, -2, 2, 0.3),
+              z: clampNumber(payload.dir.z, -2, 2, 1),
+            },
+            willBreak: Boolean(payload.willBreak),
+          },
+          { except: client }
+        );
+      }
+    );
   }
 
   async onAuth(_client: Client, options: WorldJoinOptions): Promise<WorldAuthData> {
@@ -937,6 +1255,22 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
     if (this.bannedUids.has(user.uid)) {
       throw new Error('You are banned from this world.');
     }
+
+    let verifiedTeamId: string | undefined;
+    let verifiedTeamCode: string | undefined;
+    if (typeof options?.teamId === 'string' && options.teamId.trim().length > 0) {
+      const tid = options.teamId.trim();
+      const team = sharedTeamRegistry.getTeamById(tid);
+      if (!team || !sharedTeamRegistry.isAuthorizedMember(tid, user.uid)) {
+        throw new Error('You are not an active member of this team session.');
+      }
+      if (team.worldId !== this.state.worldId) {
+        throw new Error('Team destination does not match this world session.');
+      }
+      verifiedTeamId = team.teamId;
+      verifiedTeamCode = team.code;
+    }
+
     const v = validateUsername(options?.username || '');
     const username = v.valid && options?.username ? options.username.trim() : `Player_${user.uid.slice(0, 5)}`;
 
@@ -957,25 +1291,34 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
       spawnX: clampNumber(options?.spawnX, -40000, 40000, 0),
       spawnY: clampNumber(options?.spawnY, 1, 220, 42),
       spawnZ: clampNumber(options?.spawnZ, -40000, 40000, 0),
+      teamId: verifiedTeamId,
+      teamCode: verifiedTeamCode,
     };
   }
 
   onJoin(client: Client, _options: WorldJoinOptions, auth: WorldAuthData) {
-    // Evict stale session of the same UID if rejoining freshly
+    // Evict stale session of the same UID if rejoining freshly (prevents duplicate player ghosts)
     for (const [sid, p] of this.state.players) {
       if (p.uid === auth.uid && sid !== client.sessionId) {
         this.state.players.delete(sid);
+        this.teamIdBySession.delete(sid);
       }
     }
+
+    // Restore last known position & dimension for returning team members
+    const savedPos = auth.teamId
+      ? sharedTeamRegistry.getMemberLastPosition(auth.teamId, auth.uid)
+      : null;
 
     const player = new PlayerState();
     player.sessionId = client.sessionId;
     player.uid = auth.uid;
     player.username = auth.username;
     player.role = auth.role;
-    player.x = auth.spawnX;
-    player.y = auth.spawnY;
-    player.z = auth.spawnZ;
+    player.dimension = savedPos ? savedPos.dimension : 'overworld';
+    player.x = savedPos ? savedPos.x : auth.spawnX;
+    player.y = savedPos ? savedPos.y : auth.spawnY;
+    player.z = savedPos ? savedPos.z : auth.spawnZ;
     player.connected = true;
     player.muted = this.mutedUids.has(auth.uid);
     this.applyAppearance(player.appearance, auth.appearance);
@@ -983,15 +1326,31 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
     this.state.players.set(client.sessionId, player);
     client.userData = auth;
 
+    if (auth.teamId) {
+      this.teamIdBySession.set(client.sessionId, auth.teamId);
+      sharedTeamRegistry.updateMemberConnection(auth.teamId, auth.uid, 'connected');
+      const teamSnap = sharedTeamRegistry.getTeamById(auth.teamId);
+      if (teamSnap) {
+        client.send('team_updated', { team: teamSnap });
+      }
+      if (savedPos) {
+        client.send('position_correct', savedPos);
+      }
+    }
+
     // Update live player count registry
     activePlayerCounts.set(this.serverId, this.state.players.size);
     sharedCallbacks.onPlayerCountChange?.(this.serverId, this.state.players.size);
 
-    // Send modified blocks snapshot + Inferno edits + portals + recent chat to joiner
+    const activeDim = sanitizeDimension(player.dimension);
+    // Send modified blocks snapshot + Inferno/Void edits + portals + recent chat to joiner
     client.send('world_edits_snapshot', {
-      dimension: 'overworld',
-      edits: this.serializeEdits(this.modifiedBlocks),
+      dimension: activeDim,
+      edits: this.serializeEdits(this.getBlockMapForDimension(activeDim)),
       infernoEdits: this.serializeEdits(this.infernoModifiedBlocks),
+      voidEdits: this.serializeEdits(this.voidModifiedBlocks),
+      endEdits: this.serializeEdits(this.endModifiedBlocks),
+      endState: this.serializeEndState(),
       portals: this.portals,
     });
     if (this.recentChat.length > 0) {
@@ -1003,28 +1362,48 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
   async onLeave(client: Client, code?: number) {
     const p = this.state.players.get(client.sessionId);
     if (!p) return;
+    const teamId = this.teamIdBySession.get(client.sessionId);
 
     // Allow graceful auto-reconnect for unstable mobile/Wi-Fi connections (45s window)
     if (code !== CloseCode.CONSENTED) {
       p.connected = false;
       p.speaking = false;
+      if (teamId) {
+        sharedTeamRegistry.updateMemberConnection(teamId, p.uid, 'reconnecting');
+      }
       try {
         await this.allowReconnection(client, 45);
         p.connected = true;
+        if (teamId) {
+          sharedTeamRegistry.updateMemberConnection(teamId, p.uid, 'connected');
+          const snap = sharedTeamRegistry.getTeamById(teamId);
+          if (snap) client.send('team_updated', { team: snap });
+        }
+        client.send('position_correct', {
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          dimension: sanitizeDimension(p.dimension),
+        });
         client.send('reconnected', { ok: true });
         return;
       } catch {
-        // Reconnection timed out — clean up below
+        // Reconnection timed out — clean up room session below
       }
     }
 
     const username = p.username;
     this.state.players.delete(client.sessionId);
+    this.teamIdBySession.delete(client.sessionId);
     this.moveLimiter.delete(p.uid);
     this.blockLimiter.delete(p.uid);
     this.chatLimiter.delete(p.uid);
     this.combatLimiter.delete(p.uid);
     this.signalLimiter.delete(p.uid);
+
+    if (teamId) {
+      sharedTeamRegistry.updateMemberConnection(teamId, p.uid, 'offline');
+    }
 
     activePlayerCounts.set(this.serverId, this.state.players.size);
     sharedCallbacks.onPlayerCountChange?.(this.serverId, this.state.players.size);
@@ -1032,6 +1411,7 @@ export class WorldRoom extends Room<{ state: WorldRoomState }> {
   }
 
   onDispose() {
+    activeWorldRooms.delete(this);
     activePlayerCounts.delete(this.serverId);
     sharedCallbacks.onPlayerCountChange?.(this.serverId, 0);
   }

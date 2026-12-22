@@ -12,10 +12,48 @@ import {
   getActiveWorldPlayerCount,
 } from './server/rooms/WorldRoom.ts';
 import { PUBLIC_SERVERS } from './server/publicServersConfig.ts';
-import { validateUsername } from './server/moderation.ts';
+import { RateLimiter, validateUsername } from './server/moderation.ts';
+import { verifyFirebaseIdToken, VerifiedUser } from './server/authVerify.ts';
+import {
+  sharedTeamRegistry,
+  TeamRegistryError,
+} from './server/teamRegistry.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const teamActionLimiter = new RateLimiter(18, 2);
+
+async function requireAuthUser(
+  req: express.Request,
+  res: express.Response
+): Promise<VerifiedUser | null> {
+  const header = req.headers.authorization || '';
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  if (!match) {
+    res.status(401).json({ error: 'Authentication required. Please sign in.' });
+    return null;
+  }
+  try {
+    return await verifyFirebaseIdToken(match[1].trim());
+  } catch {
+    res.status(401).json({ error: 'Your sign-in session expired. Please sign in again.' });
+    return null;
+  }
+}
+
+function sendTeamError(res: express.Response, err: unknown) {
+  if (err instanceof TeamRegistryError) {
+    res.status(err.httpStatus).json({ error: err.message, code: err.code });
+    return;
+  }
+  console.error('[Team API] Unexpected error:', err);
+  res.status(500).json({ error: 'Team service error. Please try again.' });
+}
+
+function resolveUsername(raw: unknown, uid: string): string {
+  const check = validateUsername(raw);
+  return check.valid && typeof raw === 'string' ? raw.trim() : `Player_${uid.slice(0, 5)}`;
+}
 
 async function startServer() {
   const app = express();
@@ -53,6 +91,7 @@ async function startServer() {
       service: 'blockverse-multiplayer',
       timestamp: Date.now(),
       publicServers: PUBLIC_SERVERS.length,
+      activeTeams: sharedTeamRegistry.getStats().activeTeams,
     });
   });
 
@@ -73,6 +112,117 @@ async function startServer() {
   app.post('/api/validate-username', (req, res) => {
     const result = validateUsername(req.body?.username);
     res.json(result);
+  });
+
+  // Authenticated Team Code System endpoints (server-authoritative atomic uniqueness & max 20 cap)
+  app.get('/api/teams/me', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    res.json({ team: sharedTeamRegistry.getTeamForUser(user.uid) });
+  });
+
+  app.post('/api/teams', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    if (!teamActionLimiter.allow(user.uid)) {
+      res.status(429).json({ error: 'Too many team requests. Please wait a moment.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const team = sharedTeamRegistry.createTeam({
+        creatorUid: user.uid,
+        creatorUsername: resolveUsername(body.username, user.uid),
+        destinationKind: body.destinationKind === 'public' ? 'public' : 'private',
+        worldId: String(body.worldId || ''),
+        worldName: typeof body.worldName === 'string' ? body.worldName : undefined,
+        seed: body.seed,
+        gameMode: body.gameMode === 'creative' ? 'creative' : 'survival',
+        pvpEnabled: Boolean(body.pvpEnabled),
+        difficulty: body.difficulty,
+        maxPlayers: body.maxPlayers,
+        ownerUid: typeof body.ownerUid === 'string' ? body.ownerUid : user.uid,
+        moderatorUids: Array.isArray(body.moderatorUids) ? body.moderatorUids : undefined,
+        bannedUids: Array.isArray(body.bannedUids) ? body.bannedUids : undefined,
+      });
+      res.status(201).json({ team });
+    } catch (err) {
+      sendTeamError(res, err);
+    }
+  });
+
+  app.post('/api/teams/join', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    if (!teamActionLimiter.allow(user.uid)) {
+      res.status(429).json({ error: 'Too many join attempts. Please wait a moment.' });
+      return;
+    }
+    try {
+      const body = req.body || {};
+      const result = sharedTeamRegistry.joinTeamByCode({
+        uid: user.uid,
+        username: resolveUsername(body.username, user.uid),
+        code: body.code,
+      });
+      res.json(result);
+    } catch (err) {
+      sendTeamError(res, err);
+    }
+  });
+
+  app.post('/api/teams/:teamId/leave', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    try {
+      const result = sharedTeamRegistry.leaveTeam(String(req.params.teamId || ''), user.uid);
+      res.json(result);
+    } catch (err) {
+      sendTeamError(res, err);
+    }
+  });
+
+  app.post('/api/teams/:teamId/kick', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    try {
+      const targetUid = String(req.body?.targetUid || '');
+      const team = sharedTeamRegistry.kickMember(
+        String(req.params.teamId || ''),
+        user.uid,
+        targetUid
+      );
+      res.json({ team });
+    } catch (err) {
+      sendTeamError(res, err);
+    }
+  });
+
+  app.post('/api/teams/:teamId/transfer', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    try {
+      const targetUid = String(req.body?.targetUid || '');
+      const team = sharedTeamRegistry.transferLeadership(
+        String(req.params.teamId || ''),
+        user.uid,
+        targetUid
+      );
+      res.json({ team });
+    } catch (err) {
+      sendTeamError(res, err);
+    }
+  });
+
+  app.post('/api/teams/:teamId/close', async (req, res) => {
+    const user = await requireAuthUser(req, res);
+    if (!user) return;
+    try {
+      sharedTeamRegistry.closeTeam(String(req.params.teamId || ''), user.uid);
+      res.json({ closed: true });
+    } catch (err) {
+      sendTeamError(res, err);
+    }
   });
 
   const httpServer = http.createServer(app);

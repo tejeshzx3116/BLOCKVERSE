@@ -103,6 +103,8 @@ const NATURE_BLOCKS = new Set<number>([
   BlockType.VOIDSOIL,
   BlockType.VOID_MYCELIUM,
   BlockType.RIFT_OBSIDIAN,
+  BlockType.END_STONE,
+  BlockType.CHORUS_BLOCK,
 ]);
 
 const DECORATION_BLOCKS = new Set<number>([
@@ -134,6 +136,8 @@ const DECORATION_BLOCKS = new Set<number>([
   BlockType.FROST_OBSIDIAN,
   BlockType.VOID_CRYSTAL,
   BlockType.ANOMALY_LATTICE,
+  BlockType.END_PORTAL_FRAME,
+  BlockType.DRAGON_EGG,
 ]);
 
 const REDSTONE_ITEMS = new Set<string>([
@@ -159,6 +163,7 @@ const TRANSPORT_ITEMS = new Set<string>([
   'world_map',
   'compass',
   'ender_pearl',
+  'eye_of_ender',
   'firework_rocket',
 ]);
 
@@ -213,6 +218,7 @@ export function getCreativeSearchKeywords(item: ItemDefinition): string {
   if (isSupportedOffhandItem(item.id)) extra.push('offhand off-hand left hand');
   if (item.armorSlot === 'shield') extra.push('shield block defense');
   if (item.id === BlockType.TORCH || item.id === BlockType.LANTERN) extra.push('light glow torch');
+  if (item.id === BlockType.END_PORTAL_FRAME) extra.push('end portal frame stronghold eye ender creative');
   if (item.armorSlot) extra.push('armor armour gear', item.armorSlot);
   if (item.toolCategory) extra.push('tool', item.toolCategory);
   if (item.fuelSeconds && item.fuelSeconds > 0) extra.push('fuel burn smelt');

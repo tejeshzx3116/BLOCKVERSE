@@ -1349,6 +1349,116 @@ export function buildMobRig(
     }
 
     // =========================================================================
+    // BLADE/END PROGRESSION: BLAZE (floating fiery head + 12 orbiting Blaze Rods)
+    // =========================================================================
+    case 'blaze': {
+      baseBodyY = 1.02;
+      const rodMat = makeMat('#f59e0b', undefined, {
+        emissive: '#fbbf24',
+        emissiveIntensity: 1.05,
+        roughness: 0.35,
+      });
+      const tipMat = makeMat('#fef08a', undefined, {
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+      });
+      const smokeCoreMat = makeMat('#451a03', undefined, {
+        emissive: '#ea580c',
+        emissiveIntensity: 0.65,
+      });
+      materials.push(rodMat, tipMat, smokeCoreMat);
+
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 0.28), smokeCoreMat);
+      core.position.y = baseBodyY;
+      visualRoot.add(core);
+      bodyObj = core;
+
+      baseHeadY = 1.56;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.56, 0.56, 0.56, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      const orbitGroup = new THREE.Group();
+      orbitGroup.position.set(0, baseBodyY + 0.08, 0);
+      // 3 stacked rings of 4 golden Blaze Rods like Minecraft's iconic silhouette
+      const rings = [
+        { count: 4, radius: 0.72, y: 0.44, phase: 0 },
+        { count: 4, radius: 0.54, y: -0.02, phase: Math.PI / 4 },
+        { count: 4, radius: 0.36, y: -0.46, phase: Math.PI / 8 },
+      ];
+      for (const ring of rings) {
+        for (let i = 0; i < ring.count; i++) {
+          const ang = ring.phase + (i / ring.count) * Math.PI * 2;
+          const rod = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.58, 0.13), i % 2 === 0 ? rodMat : tipMat);
+          rod.position.set(Math.cos(ang) * ring.radius, ring.y, Math.sin(ang) * ring.radius);
+          orbitGroup.add(rod);
+          arms.push(rod);
+        }
+      }
+      visualRoot.add(orbitGroup);
+      (visualRoot.userData as { orbitGroup?: THREE.Group }).orbitGroup = orbitGroup;
+      break;
+    }
+
+    // =========================================================================
+    // BLADE/END PROGRESSION: BLAZE (floating fiery head + 12 orbiting Blaze Rods)
+    // =========================================================================
+    case 'blaze': {
+      baseBodyY = 1.02;
+      const rodMat = makeMat('#f59e0b', undefined, {
+        emissive: '#fbbf24',
+        emissiveIntensity: 1.05,
+        roughness: 0.35,
+      });
+      const tipMat = makeMat('#fef08a', undefined, {
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+      });
+      const smokeCoreMat = makeMat('#451a03', undefined, {
+        emissive: '#ea580c',
+        emissiveIntensity: 0.65,
+      });
+      materials.push(rodMat, tipMat, smokeCoreMat);
+
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 0.28), smokeCoreMat);
+      core.position.y = baseBodyY;
+      visualRoot.add(core);
+      bodyObj = core;
+
+      baseHeadY = 1.56;
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, baseHeadY, 0);
+      headGroup.add(makeBoxWithFace(0.56, 0.56, 0.56, headBaseMat, faceMat));
+      visualRoot.add(headGroup);
+      headObj = headGroup;
+
+      const orbitGroup = new THREE.Group();
+      orbitGroup.position.set(0, baseBodyY + 0.08, 0);
+      // 3 stacked rings of 4 golden Blaze Rods like Minecraft's iconic silhouette
+      const rings = [
+        { count: 4, radius: 0.72, y: 0.44, phase: 0 },
+        { count: 4, radius: 0.54, y: -0.02, phase: Math.PI / 4 },
+        { count: 4, radius: 0.36, y: -0.46, phase: Math.PI / 8 },
+      ];
+      for (const ring of rings) {
+        for (let i = 0; i < ring.count; i++) {
+          const ang = ring.phase + (i / ring.count) * Math.PI * 2;
+          const rod = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.58, 0.13), i % 2 === 0 ? rodMat : tipMat);
+          rod.position.set(Math.cos(ang) * ring.radius, ring.y, Math.sin(ang) * ring.radius);
+          orbitGroup.add(rod);
+          arms.push(rod);
+        }
+      }
+      visualRoot.add(orbitGroup);
+      (visualRoot.userData as { orbitGroup?: THREE.Group }).orbitGroup = orbitGroup;
+      break;
+    }
+
+    // =========================================================================
     // APPROVED INFERNO ROSTER: VARKUN (intelligent tusked Inferno humanoid)
     // =========================================================================
     case 'varkun': {
@@ -2036,12 +2146,12 @@ export function animateMobRig(
     rig.body.position.y = rig.baseBodyY + Math.sin(animTime * 3.1) * 0.14;
     rig.head.position.y = rig.baseHeadY + Math.sin(animTime * 3.1 + 0.4) * 0.14;
   }
-  if (profile.archetype === 'flarex' && rig.orbitGroup) {
-    rig.orbitGroup.rotation.y += dt * (action === 'run' ? 2.6 : 1.35);
-    const bob = Math.sin(animTime * 3.6) * 0.18;
+  if ((profile.archetype === 'flarex' || profile.archetype === 'blaze') && rig.orbitGroup) {
+    rig.orbitGroup.rotation.y += dt * (action === 'run' ? 3.2 : 1.7);
+    const bob = Math.sin(animTime * 3.8) * 0.16;
     rig.body.position.y = rig.baseBodyY + bob;
     rig.head.position.y = rig.baseHeadY + bob;
-    rig.orbitGroup.position.y = rig.baseBodyY + 0.1 + bob;
+    rig.orbitGroup.position.y = rig.baseBodyY + 0.08 + bob;
   }
   if (profile.archetype === 'ghast') {
     const bob = Math.sin(animTime * 1.9) * 0.25;

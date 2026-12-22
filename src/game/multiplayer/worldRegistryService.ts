@@ -11,6 +11,7 @@ import {
   serverTimestamp,
   arrayUnion,
   arrayRemove,
+  runTransaction,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../firebase';
 import { getMpBaseUrl, UserProfileData } from './socialService';
@@ -53,9 +54,15 @@ export interface PublicServerListing {
 
 export function createInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint32Array(6);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(buf);
+  } else {
+    for (let i = 0; i < 6; i++) buf[i] = Math.floor(Math.random() * 0xffffffff);
+  }
   let code = '';
   for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+    code += chars[buf[i] % chars.length];
   }
   return code;
 }
@@ -94,41 +101,59 @@ export async function createPrivateWorld(
   }
 ): Promise<PrivateWorldMeta> {
   const worldId = `pw_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const inviteCode = createInviteCode();
   const seed = Number.isFinite(opts.seed) ? Math.floor(opts.seed!) : Math.floor(Math.random() * 99999999);
   const name = opts.name.trim().slice(0, 48) || 'Our World';
   const description = opts.description.trim().slice(0, 200);
-  const maxPlayers = Math.max(2, Math.min(16, Math.floor(opts.maxPlayers)));
+  const maxPlayers = Math.max(2, Math.min(20, Math.floor(opts.maxPlayers)));
 
   try {
-    await setDoc(doc(db, 'privateWorlds', worldId), {
-      worldId,
-      name,
-      description,
-      ownerUid: owner.uid,
-      ownerUsername: owner.username,
-      seed,
-      gameMode: opts.gameMode,
-      pvpEnabled: opts.pvpEnabled,
-      difficulty: opts.difficulty,
-      maxPlayers,
-      inviteCode,
-      memberUids: [owner.uid],
-      moderatorUids: [],
-      bannedUids: [],
-      worldTime: 0.28,
-      dayCount: 1,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await setDoc(doc(db, 'worldInviteCodes', inviteCode), {
-      code: inviteCode,
-      worldId,
-      ownerUid: owner.uid,
-      worldName: name,
-      active: true,
-      updatedAt: serverTimestamp(),
-    });
+    let assignedCode = '';
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const candidate = createInviteCode();
+      const claimed = await runTransaction(db, async (tx) => {
+        const codeRef = doc(db, 'worldInviteCodes', candidate);
+        const existing = await tx.get(codeRef);
+        if (existing.exists()) {
+          return false;
+        }
+        tx.set(doc(db, 'privateWorlds', worldId), {
+          worldId,
+          name,
+          description,
+          ownerUid: owner.uid,
+          ownerUsername: owner.username,
+          seed,
+          gameMode: opts.gameMode,
+          pvpEnabled: opts.pvpEnabled,
+          difficulty: opts.difficulty,
+          maxPlayers,
+          inviteCode: candidate,
+          memberUids: [owner.uid],
+          moderatorUids: [],
+          bannedUids: [],
+          worldTime: 0.28,
+          dayCount: 1,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(codeRef, {
+          code: candidate,
+          worldId,
+          ownerUid: owner.uid,
+          worldName: name,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      });
+      if (claimed) {
+        assignedCode = candidate;
+        break;
+      }
+    }
+    if (!assignedCode) {
+      throw new Error('Could not reserve a unique world invite code. Please try again.');
+    }
     return {
       worldId,
       name,
@@ -140,7 +165,7 @@ export async function createPrivateWorld(
       pvpEnabled: opts.pvpEnabled,
       difficulty: opts.difficulty,
       maxPlayers,
-      inviteCode,
+      inviteCode: assignedCode,
       memberUids: [owner.uid],
       moderatorUids: [],
       bannedUids: [],
@@ -207,22 +232,34 @@ export async function joinPrivateWorldByCode(
 }
 
 export async function rotateWorldInviteCode(world: PrivateWorldMeta): Promise<string> {
-  const nextCode = createInviteCode();
   try {
-    await deleteDoc(doc(db, 'worldInviteCodes', world.inviteCode));
-    await setDoc(doc(db, 'worldInviteCodes', nextCode), {
-      code: nextCode,
-      worldId: world.worldId,
-      ownerUid: world.ownerUid,
-      worldName: world.name,
-      active: true,
-      updatedAt: serverTimestamp(),
-    });
-    await updateDoc(doc(db, 'privateWorlds', world.worldId), {
-      inviteCode: nextCode,
-      updatedAt: serverTimestamp(),
-    });
-    return nextCode;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const nextCode = createInviteCode();
+      if (nextCode === world.inviteCode) continue;
+      const rotated = await runTransaction(db, async (tx) => {
+        const nextRef = doc(db, 'worldInviteCodes', nextCode);
+        const existing = await tx.get(nextRef);
+        if (existing.exists()) {
+          return false;
+        }
+        tx.delete(doc(db, 'worldInviteCodes', world.inviteCode));
+        tx.set(nextRef, {
+          code: nextCode,
+          worldId: world.worldId,
+          ownerUid: world.ownerUid,
+          worldName: world.name,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+        tx.update(doc(db, 'privateWorlds', world.worldId), {
+          inviteCode: nextCode,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      });
+      if (rotated) return nextCode;
+    }
+    throw new Error('Could not reserve a new unique invite code. Please try again.');
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `privateWorlds/${world.worldId}`);
   }

@@ -446,10 +446,10 @@ export function buildGearItems(): Record<string, ItemDefinition> {
 
   map.ender_pearl = {
     id: 'ender_pearl',
-    name: 'Void Pearl',
+    name: 'Ender Pearl',
     category: 'special',
     rarity: 'rare',
-    description: 'Use to teleport forward along your line of sight up to 18 blocks.',
+    description: 'Dropped by Endermen. Use to teleport forward up to 18 blocks, or craft Eyes of Ender.',
     isBlock: false,
     maxStack: 16,
     specialAction: 'ender_pearl',
@@ -496,6 +496,19 @@ export function buildGearItems(): Record<string, ItemDefinition> {
     maxDurability: 48,
     specialAction: 'ignite_portal',
     iconPrimary: '#f97316',
+    iconAccent: '#a855f7',
+  };
+
+  map.eye_of_ender = {
+    id: 'eye_of_ender',
+    name: 'Eye of Ender',
+    category: 'special',
+    rarity: 'epic',
+    description: 'Throw to locate the nearest Stronghold End Portal, or place into empty End Portal Frames.',
+    isBlock: false,
+    maxStack: 16,
+    specialAction: 'eye_of_ender',
+    iconPrimary: '#0d9488',
     iconAccent: '#a855f7',
   };
 

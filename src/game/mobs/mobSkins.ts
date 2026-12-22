@@ -1019,6 +1019,30 @@ export function getPaletteForMob(species: MobSpeciesId, variant: string): MobPal
         eyePupil: '#a855f7',
         emissive: '#c084fc',
       };
+    case 'blaze':
+      return {
+        body: '#f59e0b',
+        bodyAlt: '#d97706',
+        head: '#f59e0b',
+        snout: '#fef08a',
+        legs: '#b45309',
+        accent: '#fef08a',
+        eye: '#fffbeb',
+        eyePupil: '#78350f',
+        emissive: '#fbbf24',
+      };
+    case 'blaze':
+      return {
+        body: '#f59e0b',
+        bodyAlt: '#d97706',
+        head: '#f59e0b',
+        snout: '#fef08a',
+        legs: '#b45309',
+        accent: '#fef08a',
+        eye: '#fffbeb',
+        eyePupil: '#78350f',
+        emissive: '#fbbf24',
+      };
     case 'meglarox':
       return {
         body: '#3f6212',
@@ -1477,6 +1501,23 @@ export function getMobFaceTexture(
       return;
     }
 
+    if (species === 'blaze') {
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(0, 0, 16, 16);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(0, 0, 16, 4);
+      ctx.fillRect(0, 12, 16, 4);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(2, 6, 4, 3);
+      ctx.fillRect(10, 6, 4, 3);
+      ctx.fillStyle = state === 'angry' ? '#fef08a' : '#fffbeb';
+      ctx.fillRect(3, 7, 3, 2);
+      ctx.fillRect(10, 7, 3, 2);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(5, 11, 6, 2);
+      return;
+    }
+
     if (species === 'meglarox') {
       ctx.fillStyle = '#1a2e05';
       ctx.fillRect(0, 0, 16, 3);
@@ -1727,6 +1768,10 @@ export function getMobBodyTexture(
       ctx.fillStyle = '#581c87';
       ctx.fillRect(6, 2, 4, 2);
       ctx.fillRect(5, 10, 6, 2);
+    } else if (species === 'blaze') {
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(2, 3, 4, 2);
+      ctx.fillRect(10, 10, 4, 2);
     } else if (species === 'meglarox') {
       ctx.fillStyle = '#a3e635';
       ctx.fillRect(2, 2, 4, 4);

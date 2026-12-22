@@ -34,7 +34,9 @@ for (const key of Object.keys(BLOCK_DEFS)) {
     b.id !== BlockType.AIR &&
     b.id !== BlockType.WATER &&
     b.id !== BlockType.LAVA &&
-    b.id !== BlockType.BEDROCK
+    b.id !== BlockType.BEDROCK &&
+    b.id !== BlockType.END_PORTAL &&
+    b.id !== BlockType.INFERNO_PORTAL
   ) {
     ITEM_DEFS[String(b.id)] = {
       id: b.id,
@@ -44,7 +46,7 @@ for (const key of Object.keys(BLOCK_DEFS)) {
       description: b.description,
       isBlock: true,
       blockType: b.id,
-      maxStack: 64,
+      maxStack: b.id === BlockType.DRAGON_EGG ? 1 : 64,
       fuelSeconds: b.fuelSeconds,
     };
   }

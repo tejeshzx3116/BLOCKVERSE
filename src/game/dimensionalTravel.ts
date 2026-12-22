@@ -77,6 +77,24 @@ export const TRAVEL_THEMES: Record<DimensionId, TravelTheme> = {
     islandColor: '#141222',
     megastructColor: '#0c0b16',
   },
+  end: {
+    id: 'end',
+    startZenith: '#0e1628',
+    midNebula: '#260b45',
+    endAtmosphere: '#0f051f',
+    riverA: '#a855f7',
+    riverB: '#5eead4',
+    rimWarm: '#e879f9',
+    rimCool: '#2dd4bf',
+    planetCore: '#2c164a',
+    planetRing: '#c084fc',
+    riftEdge: '#9333ea',
+    riftGlow: '#ccfbf1',
+    destLabel: 'DESTINATION: THE END',
+    glyphColor: '#5eead4',
+    islandColor: '#dcdca8',
+    megastructColor: '#1e1033',
+  },
 };
 
 export interface TravelQualityConfig {
@@ -730,7 +748,14 @@ export class DimensionalTravelScene {
       { text: 'DIMENSIONAL TRANSFER', startP: 0.38, endP: 0.62, sideX: 5.4, offsetY: 2.8 },
       {
         text: this.theme.destLabel,
-        sub: toDim === 'inferno' ? 'REALITY CONVERGING' : 'RETURNING HOME',
+        sub:
+          toDim === 'overworld'
+            ? 'RETURNING HOME'
+            : toDim === 'end'
+              ? 'THE DRAGON AWAITS'
+              : toDim === 'void'
+                ? 'ABYSS AWAKENS'
+                : 'REALITY CONVERGING',
         startP: 0.64,
         endP: 0.90,
         sideX: 0,

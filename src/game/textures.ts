@@ -1672,6 +1672,139 @@ function paintAtlas(ctx: CanvasRenderingContext2D) {
     ctx.fillStyle = '#ede9fe';
     ctx.fillRect(ox + 7, oy + 7, 2, 2);
   }
+  // 171: End Portal Frame Top (carved pale-teal frame rim around pale End Stone inner socket)
+  {
+    const [ox, oy] = pos(171);
+    drawNoiseTile(ctx, ox, oy, ['#d8daa4', '#cbc98f', '#e1e2b0'], 701);
+    // Raised teal-slate outer rim
+    ctx.fillStyle = '#2d6d68';
+    ctx.fillRect(ox, oy, 16, 3);
+    ctx.fillRect(ox, oy + 13, 16, 3);
+    ctx.fillRect(ox, oy, 3, 16);
+    ctx.fillRect(ox + 13, oy, 3, 16);
+    ctx.fillStyle = '#3f8f88';
+    ctx.fillRect(ox + 1, oy + 1, 14, 1);
+    ctx.fillRect(ox + 1, oy + 1, 1, 14);
+    ctx.fillStyle = '#1b4745';
+    ctx.fillRect(ox + 3, oy + 3, 10, 1);
+    ctx.fillRect(ox + 3, oy + 12, 10, 1);
+    // Central recessed eye socket
+    ctx.fillStyle = '#274442';
+    ctx.fillRect(ox + 5, oy + 5, 6, 6);
+    ctx.fillStyle = '#132827';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+    // Corner golden studs
+    ctx.fillStyle = '#99d5cf';
+    ctx.fillRect(ox + 1, oy + 1, 1, 1);
+    ctx.fillRect(ox + 14, oy + 1, 1, 1);
+    ctx.fillRect(ox + 1, oy + 14, 1, 1);
+    ctx.fillRect(ox + 14, oy + 14, 1, 1);
+  }
+  // 172: End Portal Frame Side (pale End Stone lower body with carved teal cap overhang)
+  {
+    const [ox, oy] = pos(172);
+    drawNoiseTile(ctx, ox, oy, ['#dedfa9', '#d2d096', '#e6e7b8', '#c6c48a'], 702);
+    // Top teal collar
+    ctx.fillStyle = '#2d6d68';
+    ctx.fillRect(ox, oy, 16, 5);
+    ctx.fillStyle = '#479e95';
+    ctx.fillRect(ox, oy, 16, 2);
+    ctx.fillStyle = '#1b4745';
+    ctx.fillRect(ox, oy + 5, 16, 1);
+    // Hanging ancient rune tabs
+    ctx.fillStyle = '#337d77';
+    ctx.fillRect(ox + 2, oy + 5, 3, 3);
+    ctx.fillRect(ox + 11, oy + 5, 3, 3);
+    ctx.fillStyle = '#99d5cf';
+    ctx.fillRect(ox + 7, oy + 2, 2, 2);
+  }
+  // 173: End Stone (iconic pale porous buttercream stone)
+  {
+    const [ox, oy] = pos(173);
+    drawNoiseTile(ctx, ox, oy, ['#dedfa9', '#d5d49c', '#e6e7ba', '#c8c78d'], 703);
+    const rand = mulberry32(704);
+    for (let i = 0; i < 16; i++) {
+      const sx = Math.floor(rand() * 14);
+      const sy = Math.floor(rand() * 14);
+      ctx.fillStyle = rand() > 0.45 ? '#b9b87d' : '#f2f3cb';
+      ctx.fillRect(ox + sx, oy + sy, 2, 1 + (rand() > 0.65 ? 1 : 0));
+    }
+  }
+  // 174: End Portal fallback tile (deep starlit cosmic indigo)
+  {
+    const [ox, oy] = pos(174);
+    drawNoiseTile(ctx, ox, oy, ['#070212', '#0e0524', '#160836', '#04010a'], 705);
+    ctx.fillStyle = '#a855f7';
+    ctx.fillRect(ox + 3, oy + 4, 2, 2);
+    ctx.fillRect(ox + 11, oy + 9, 2, 2);
+    ctx.fillStyle = '#5eead4';
+    ctx.fillRect(ox + 8, oy + 3, 1, 1);
+    ctx.fillRect(ox + 5, oy + 12, 1, 1);
+  }
+  // 175: End Stone Bricks
+  {
+    const [ox, oy] = pos(175);
+    drawBrickPattern(ctx, ox, oy, ['#d8d9a4', '#cfce97', '#e2e3b4', '#c5c48c'], '#8d8c5c', 706);
+  }
+  // 176: Purpur Block (smooth lavender-mauve quadrants)
+  {
+    const [ox, oy] = pos(176);
+    drawNoiseTile(ctx, ox, oy, ['#a97fb0', '#9c71a4', '#b48cba', '#93679b'], 707);
+    ctx.fillStyle = '#6d4775';
+    ctx.fillRect(ox, oy + 7, 16, 1);
+    ctx.fillRect(ox + 7, oy, 1, 16);
+    ctx.fillRect(ox, oy + 15, 16, 1);
+    ctx.fillRect(ox + 15, oy, 1, 16);
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(ox + 1, oy + 1, 5, 1);
+    ctx.fillRect(ox + 9, oy + 9, 5, 1);
+  }
+  // 177: Purpur Pillar Side (vertical fluted ridges)
+  {
+    const [ox, oy] = pos(177);
+    drawNoiseTile(ctx, ox, oy, ['#a97fb0', '#9c71a4', '#b890be'], 708);
+    for (let x = 0; x < 16; x += 4) {
+      ctx.fillStyle = '#6d4775';
+      ctx.fillRect(ox + x, oy, 1, 16);
+      ctx.fillStyle = '#d3b2d9';
+      ctx.fillRect(ox + x + 1, oy, 1, 16);
+    }
+  }
+  // 178: Purpur Pillar Top (concentric rosette)
+  {
+    const [ox, oy] = pos(178);
+    drawNoiseTile(ctx, ox, oy, ['#a97fb0', '#9d72a4'], 709);
+    ctx.fillStyle = '#6d4775';
+    ctx.fillRect(ox + 2, oy + 2, 12, 12);
+    ctx.fillStyle = '#c59ccb';
+    ctx.fillRect(ox + 4, oy + 4, 8, 8);
+    ctx.fillStyle = '#7e5287';
+    ctx.fillRect(ox + 6, oy + 6, 4, 4);
+  }
+  // 179: Chorus Blossom (luminescent violet-magenta cellular clusters)
+  {
+    const [ox, oy] = pos(179);
+    drawNoiseTile(ctx, ox, oy, ['#4a205c', '#5c2870', '#3d194d', '#6b2f80'], 710);
+    ctx.fillStyle = '#a855f7';
+    ctx.fillRect(ox + 2, oy + 3, 4, 4);
+    ctx.fillRect(ox + 9, oy + 8, 5, 4);
+    ctx.fillStyle = '#e9d5ff';
+    ctx.fillRect(ox + 3, oy + 4, 2, 2);
+    ctx.fillRect(ox + 10, oy + 9, 2, 2);
+  }
+  // 180: Dragon Egg (obsidian shell flecked with glowing magenta-violet dragon spots)
+  {
+    const [ox, oy] = pos(180);
+    drawNoiseTile(ctx, ox, oy, ['#0f0918', '#170d24', '#09050f', '#211233'], 711);
+    ctx.fillStyle = '#a855f7';
+    ctx.fillRect(ox + 3, oy + 4, 2, 2);
+    ctx.fillRect(ox + 10, oy + 2, 2, 2);
+    ctx.fillRect(ox + 8, oy + 9, 3, 2);
+    ctx.fillRect(ox + 2, oy + 12, 2, 2);
+    ctx.fillStyle = '#e879f9';
+    ctx.fillRect(ox + 4, oy + 4, 1, 1);
+    ctx.fillRect(ox + 9, oy + 9, 1, 1);
+  }
 }
 
 export const ATLAS_RENDER_SCALE = 2; // Crisp 32x32 rendered tiles from 16x16 voxel motifs (256x512 logical atlas)
@@ -2350,6 +2483,32 @@ function drawPixelItemIcon(item: string): string {
     px(6, 2, '#fde047', 4, 4);
     px(4, 5, main, 8, 7);
     px(5, 11, '#ef4444', 6, 3);
+  } else if (item === 'blaze_rod') {
+    // Diagonal glowing molten golden rod
+    for (let i = 0; i < 11; i++) {
+      px(3 + i, 12 - i, i > 7 ? '#fef08a' : i > 3 ? '#f59e0b' : '#b45309', 2, 2);
+    }
+    px(11, 2, '#fffbeb', 2, 2);
+    px(2, 12, '#78350f', 2, 2);
+  } else if (item === 'blaze_powder') {
+    // Fiery sparkling dust mound
+    px(5, 3, '#fef08a', 6, 3);
+    px(3, 6, '#f97316', 10, 5);
+    px(2, 10, '#ea580c', 12, 3);
+    px(4, 7, '#fde047', 3, 2);
+    px(9, 8, '#fde047', 2, 2);
+    px(6, 2, '#fffbeb', 2, 1);
+  } else if (item === 'eye_of_ender') {
+    // Iconic emerald-teal iris glowing pearl with dark vertical slit pupil
+    px(4, 2, '#064e3b', 8, 12);
+    px(2, 4, '#064e3b', 12, 8);
+    px(4, 4, '#0f766e', 8, 8);
+    px(5, 5, '#14b8a6', 6, 6);
+    px(6, 5, '#5eead4', 4, 6);
+    px(7, 4, '#020617', 2, 8);
+    px(5, 4, '#a855f7', 1, 2);
+    px(10, 10, '#c084fc', 1, 2);
+    px(6, 5, '#ffffff', 1, 2);
   } else if (item === 'volcanic_igniter') {
     px(3, 8, '#334155', 6, 6);
     px(4, 9, '#94a3b8', 4, 4);

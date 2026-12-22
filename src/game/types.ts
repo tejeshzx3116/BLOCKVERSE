@@ -154,9 +154,18 @@ export enum BlockType {
   VOID_CRYSTAL = 146,
   RIFT_OBSIDIAN = 147,
   ANOMALY_LATTICE = 148,
+  // Part 2: THE END dimension blocks (append-only for save compatibility)
+  END_PORTAL_FRAME = 149,
+  END_PORTAL = 150,
+  END_STONE = 151,
+  END_STONE_BRICKS = 152,
+  PURPUR_BLOCK = 153,
+  PURPUR_PILLAR = 154,
+  CHORUS_BLOCK = 155,
+  DRAGON_EGG = 156,
 }
 
-export type DimensionId = 'overworld' | 'inferno' | 'void';
+export type DimensionId = 'overworld' | 'inferno' | 'void' | 'end';
 
 export type VoidGravityMode =
   | 'normal'
@@ -209,6 +218,23 @@ export interface DimensionSaveData {
     angryTimer?: number;
   }>;
   voidState?: VoidProgressionState;
+  endState?: EndProgressionState;
+}
+
+export type EndFrameFacing = 'north' | 'south' | 'east' | 'west';
+
+export interface EndPortalFrameMeta {
+  facing: EndFrameFacing;
+  hasEye: boolean;
+}
+
+export interface EndProgressionState {
+  portalFrames: Array<[string, EndPortalFrameMeta]>;
+  endPortalActivated: boolean;
+  activePortalKey?: string | null;
+  dragonDefeated: boolean;
+  destroyedCrystals: number[];
+  dragonEggCollected: boolean;
 }
 
 export type ItemId = BlockType | string;
@@ -261,7 +287,8 @@ export type SpecialActionType =
   | 'bomb_throw'
   | 'glider_cloak'
   | 'boat_dash'
-  | 'totem';
+  | 'totem'
+  | 'eye_of_ender';
 
 export type DamageCause =
   | 'mob'
@@ -389,7 +416,8 @@ export type BiomeType =
   | 'Mountains'
   | 'Volcano'
   | InfernoBiomeType
-  | 'Void Expanse';
+  | 'Void Expanse'
+  | 'The End';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
@@ -587,6 +615,14 @@ export interface HudSnapshot {
   gravityLabel?: string;
   unstableCountdown?: number;
   voidOuterLockedWarn?: boolean;
+  endBoss?: {
+    name: string;
+    hp: number;
+    maxHp: number;
+    crystalsAlive: number;
+    crystalsTotal: number;
+    defeated: boolean;
+  } | null;
   toastMessage: string | null;
 }
 
@@ -626,10 +662,11 @@ export interface WorldSaveData {
   chests?: Array<[string, InventorySlot[]]>;
   furnaces?: Array<[string, FurnaceState]>;
   stations?: Array<[string, StationState]>;
-  // Optional Stage 4 Inferno & Void Dimension persistence (existing saves remain untouched)
+  // Optional Stage 4 Inferno, Void & End Dimension persistence (existing saves remain untouched)
   dimension?: DimensionId;
   inferno?: DimensionSaveData;
   void?: DimensionSaveData;
+  end?: DimensionSaveData;
   portals?: PortalLinkRecord[];
 }
 

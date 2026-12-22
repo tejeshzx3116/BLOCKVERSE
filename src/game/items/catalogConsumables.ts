@@ -670,5 +670,28 @@ export function buildConsumableItems(): Record<string, ItemDefinition> {
       iconPrimary: '#312e81',
       iconAccent: '#c084fc',
     },
+    blaze_rod: {
+      id: 'blaze_rod',
+      name: 'Blaze Rod',
+      category: 'special',
+      rarity: 'rare',
+      description: 'Fiery golden rod dropped by Blazes in the Inferno. Crafts into 2 Blaze Powder or fuels furnaces.',
+      isBlock: false,
+      maxStack: 64,
+      fuelSeconds: 120,
+      iconPrimary: '#f59e0b',
+      iconAccent: '#fef08a',
+    },
+    blaze_powder: {
+      id: 'blaze_powder',
+      name: 'Blaze Powder',
+      category: 'magic',
+      rarity: 'rare',
+      description: 'Glowing dust ground from a Blaze Rod. Combine with an Ender Pearl to craft an Eye of Ender.',
+      isBlock: false,
+      maxStack: 64,
+      iconPrimary: '#f97316',
+      iconAccent: '#fde047',
+    },
   };
 }

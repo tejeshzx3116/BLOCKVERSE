@@ -714,6 +714,47 @@ export const SHAPED_RECIPES: ShapedRecipe[] = [
     output: { item: BlockType.OBSIDIAN, count: 1 },
     xpReward: 5,
   },
+  // --- The End Progression Recipes (End Portal Frame is strictly non-craftable) ---
+  {
+    id: 'blaze_powder_craft',
+    name: 'Blaze Powder',
+    category: 'Special',
+    gridSize: 2,
+    pattern: ['R'],
+    key: { R: 'blaze_rod' },
+    output: { item: 'blaze_powder', count: 2 },
+    xpReward: 4,
+  },
+  {
+    id: 'eye_of_ender_craft',
+    name: 'Eye of Ender',
+    category: 'Special',
+    gridSize: 2,
+    pattern: ['PB'],
+    key: { P: 'ender_pearl', B: 'blaze_powder' },
+    output: { item: 'eye_of_ender', count: 1 },
+    xpReward: 12,
+  },
+  {
+    id: 'end_stone_bricks_craft',
+    name: 'End Stone Bricks',
+    category: 'Building',
+    gridSize: 2,
+    pattern: ['EE', 'EE'],
+    key: { E: BlockType.END_STONE },
+    output: { item: BlockType.END_STONE_BRICKS, count: 4 },
+    xpReward: 2,
+  },
+  {
+    id: 'purpur_pillar_craft',
+    name: 'Purpur Pillar',
+    category: 'Building',
+    gridSize: 2,
+    pattern: ['P', 'P'],
+    key: { P: BlockType.PURPUR_BLOCK },
+    output: { item: BlockType.PURPUR_PILLAR, count: 2 },
+    xpReward: 2,
+  },
 ];
 
 export const SMELT_RECIPES: SmeltRecipe[] = [

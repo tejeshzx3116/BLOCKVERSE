@@ -1155,6 +1155,60 @@ export class SoundEngine {
     this.playFormantVoice(76, 98, 0.75, 290, 0.055, 2.4);
   }
 
+  public playEyeThrow() {
+    if (!this.canPlay('eye_throw', 120)) return;
+    this.playFormantVoice(340, 760, 0.34, 1500, 0.11, 2.6);
+    this.playBuffer(this.foley.get('enchant'), { gain: 0.32, rate: 1.35, reverbSend: 0.35 });
+  }
+
+  public playEyeShatter() {
+    if (!this.canPlay('eye_shatter', 120)) return;
+    this.playBuffer(this.foley.get('enchant'), { gain: 0.45, rate: 0.58, reverbSend: 0.38 });
+    this.playFormantVoice(540, 140, 0.32, 960, 0.14, 1.8);
+  }
+
+  public playEndFrameFill(filledCount: number) {
+    if (!this.canPlay('end_frame_fill', 90)) return;
+    const step = Math.max(0, Math.min(12, filledCount));
+    const hz = 280 + step * 34;
+    this.playFormantVoice(hz, hz * 1.25, 0.28, hz * 2.5, 0.14, 3.0);
+    this.playBuffer(this.foley.get('enchant'), {
+      gain: 0.42,
+      rate: 0.85 + step * 0.04,
+      reverbSend: 0.4,
+    });
+  }
+
+  public playEndPortalActivate() {
+    if (!this.canPlay('end_portal_open', 600)) return;
+    this.playFormantVoice(64, 196, 1.5, 620, 0.26, 2.8);
+    this.playBuffer(this.foley.get('enchant'), { gain: 0.65, rate: 0.55, reverbSend: 0.65 });
+    window.setTimeout(() => {
+      this.playBuffer(this.foley.get('levelUp'), { gain: 0.52, rate: 0.72, reverbSend: 0.55 });
+    }, 180);
+  }
+
+  public playDragonSound(kind: 'roar' | 'hit' | 'crystal_break' | 'death_start' | 'death_boom') {
+    if (kind === 'roar') {
+      if (!this.canPlay('dragon_roar', 900)) return;
+      this.playFormantVoice(118, 56, 0.85, 380, 0.22, 1.9);
+      this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.22, rate: 0.45, reverbSend: 0.5 });
+    } else if (kind === 'hit') {
+      if (!this.canPlay('dragon_hit', 140)) return;
+      this.playFormantVoice(240, 110, 0.22, 540, 0.16, 2.0);
+    } else if (kind === 'crystal_break') {
+      if (!this.canPlay('crystal_break', 120)) return;
+      this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.45, rate: 0.65, reverbSend: 0.4 });
+      this.playFormantVoice(720, 120, 0.48, 1240, 0.22, 2.2);
+    } else if (kind === 'death_start') {
+      this.playFormantVoice(140, 320, 1.8, 720, 0.24, 2.5);
+      this.playBuffer(this.foley.get('enchant'), { gain: 0.56, rate: 0.5, reverbSend: 0.65 });
+    } else if (kind === 'death_boom') {
+      if (!this.canPlay('dragon_boom', 120)) return;
+      this.playFormantVoice(180, 52, 0.36, 460, 0.2, 1.6);
+    }
+  }
+
   private cinematicVolume = 0.85;
 
   public setCinematicVolume(vol: number) {
@@ -1166,11 +1220,11 @@ export class SoundEngine {
     return this.cinematicVolume * 0.9;
   }
 
-  public playCinematicBuildup(toDim: 'overworld' | 'inferno' | 'void') {
+  public playCinematicBuildup(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     const t0 = this.ctx.currentTime;
-    const base = toDim === 'inferno' ? 62 : 78;
+    const base = toDim === 'inferno' ? 62 : toDim === 'end' ? 54 : 78;
     const oscA = this.ctx.createOscillator();
     const oscB = this.ctx.createOscillator();
     const filt = this.ctx.createBiquadFilter();
@@ -1199,7 +1253,7 @@ export class SoundEngine {
     this.playBuffer(this.foley.get('enchant'), { gain: 0.44 * gScale, rate: 0.65, reverbSend: 0.55 });
   }
 
-  public startCinematicFlightLoop(toDim: 'overworld' | 'inferno' | 'void'): {
+  public startCinematicFlightLoop(toDim: 'overworld' | 'inferno' | 'void' | 'end'): {
     update: (speed01: number, progress: number) => void;
     stop: () => void;
   } {
@@ -1233,7 +1287,7 @@ export class SoundEngine {
     const padGain = ctx.createGain();
     padA.type = 'triangle';
     padB.type = 'sine';
-    const rootHz = toDim === 'inferno' ? 65.41 : 82.41; // C2 vs E2
+    const rootHz = toDim === 'inferno' ? 65.41 : toDim === 'end' ? 55.0 : 82.41; // C2 / A1 / E2
     padA.frequency.setValueAtTime(rootHz, t0);
     padB.frequency.setValueAtTime(rootHz * 1.498, t0);
     padFilt.type = 'lowpass';
@@ -1294,11 +1348,16 @@ export class SoundEngine {
     };
   }
 
-  public playCinematicSymbolChime(toDim: 'overworld' | 'inferno' | 'void') {
+  public playCinematicSymbolChime(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     const t0 = this.ctx.currentTime;
-    const notes = toDim === 'inferno' ? [293.66, 440, 587.33] : [392.0, 523.25, 659.25];
+    const notes =
+      toDim === 'inferno'
+        ? [293.66, 440, 587.33]
+        : toDim === 'end'
+          ? [220.0, 329.63, 440.0]
+          : [392.0, 523.25, 659.25];
     notes.forEach((hz, i) => {
       if (!this.ctx || !this.sfxGain) return;
       const osc = this.ctx.createOscillator();
@@ -1316,7 +1375,7 @@ export class SoundEngine {
     });
   }
 
-  public playCinematicMaterialise(toDim: 'overworld' | 'inferno' | 'void') {
+  public playCinematicMaterialise(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     const t0 = this.ctx.currentTime;
@@ -1325,7 +1384,7 @@ export class SoundEngine {
     const filt = this.ctx.createBiquadFilter();
     const gain = this.ctx.createGain();
     osc.type = 'triangle';
-    const f0 = toDim === 'inferno' ? 48 : 64;
+    const f0 = toDim === 'inferno' ? 48 : toDim === 'end' ? 42 : 64;
     osc.frequency.setValueAtTime(f0, t0);
     osc.frequency.exponentialRampToValueAtTime(f0 * 2.1, t0 + 1.35);
     filt.type = 'lowpass';
@@ -1341,13 +1400,15 @@ export class SoundEngine {
     this.playBuffer(this.foley.get('enchant'), { gain: 0.48 * gScale, rate: 0.78, reverbSend: 0.6 });
   }
 
-  public playCinematicArrival(toDim: 'overworld' | 'inferno' | 'void') {
+  public playCinematicArrival(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     const chord =
       toDim === 'inferno'
         ? [130.81, 196.0, 261.63, 392.0] // Warm resonant power chord
-        : [196.0, 246.94, 293.66, 392.0]; // Open serene G major
+        : toDim === 'end'
+          ? [110.0, 164.81, 220.0, 329.63] // Deep mysterious A minor
+          : [196.0, 246.94, 293.66, 392.0]; // Open serene G major
     const t0 = this.ctx.currentTime;
     chord.forEach((hz, idx) => {
       if (!this.ctx || !this.sfxGain) return;
@@ -1578,6 +1639,10 @@ export class SoundEngine {
       case 'dracula':
         this.playFormantVoice(72 * j, 44 * j, 0.88, 320, 0.22, 2.4);
         this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.36, rate: 0.68 * j });
+        break;
+      case 'blaze':
+        this.playFormantVoice(520 * j, 290 * j, 0.24, 1850, 0.11, 2.6);
+        this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.28, rate: 1.25 * j });
         break;
       default:
         break;

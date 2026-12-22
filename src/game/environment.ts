@@ -512,14 +512,14 @@ export class EnvironmentSystem {
 
   public setDimension(dimension: DimensionId) {
     this.dimension = dimension;
-    if (dimension === 'void') {
+    if (dimension === 'void' || dimension === 'end') {
       this.sunMesh.visible = false;
       this.moonMesh.visible = false;
       this.sunHalo.visible = false;
       this.stars.visible = true;
       this.cloudsLowMesh.visible = false;
       this.cloudsHighMesh.visible = false;
-      this.voidCosmosGroup.visible = true;
+      this.voidCosmosGroup.visible = dimension === 'void';
     } else if (dimension === 'inferno') {
       this.sunMesh.visible = false;
       this.moonMesh.visible = false;
@@ -542,7 +542,7 @@ export class EnvironmentSystem {
 
   public isNight(): boolean {
     if (this.dimension === 'inferno') return false;
-    if (this.dimension === 'void') return true;
+    if (this.dimension === 'void' || this.dimension === 'end') return true;
     return this.timeOfDay < 0.22 || this.timeOfDay > 0.78;
   }
 
@@ -636,8 +636,13 @@ export class EnvironmentSystem {
 
     const isInferno = this.dimension === 'inferno';
     const isVoid = this.dimension === 'void';
+    const isEnd = this.dimension === 'end';
     const baseDaySky = this.customSkyTint ?? this.biomeSkyColor;
-    if (isVoid) {
+    if (isEnd) {
+      // Mysterious deep purple-indigo End sky with subtle violet horizon glow
+      _skyColor.set('#1a0c30');
+      _zenithColor.set('#060212');
+    } else if (isVoid) {
       // Near-black cosmic abyss sky with deep navy-violet horizon glow
       _skyColor.set('#070614');
       _zenithColor.set('#020208');
@@ -719,14 +724,16 @@ export class EnvironmentSystem {
     }
     this.skyDomeColorAttr.needsUpdate = true;
 
-    // Stars visible at night or faintly throughout THE VOID
-    this.starMaterial.opacity = isVoid
-      ? 0.58
-      : THREE.MathUtils.clamp(
-          (1 - dayFactor * 1.35) * (this.isRaining ? 0.14 : 0.96) * skyExp * (1 - uw),
-          0,
-          1
-        );
+    // Stars visible at night or faintly throughout THE VOID & THE END
+    this.starMaterial.opacity = isEnd
+      ? 0.72
+      : isVoid
+        ? 0.58
+        : THREE.MathUtils.clamp(
+            (1 - dayFactor * 1.35) * (this.isRaining ? 0.14 : 0.96) * skyExp * (1 - uw),
+            0,
+            1
+          );
     if (isVoid) {
       this.voidDustMesh.rotation.y += dt * 0.015;
       this.voidDustMesh.position.y = Math.sin(this.elapsedSec * 0.25) * 2.5;
@@ -771,7 +778,12 @@ export class EnvironmentSystem {
       this.sunLight.intensity = (0.42 + this.lightningFlash * 0.65) * enclosedScale * (1 - uw * 0.32);
     }
 
-    if (isVoid) {
+    if (isEnd) {
+      // Crisp pale-violet rim light so buttercream End Stone & Ender Dragon read cleanly against the dark sky
+      this.sunLight.color.set('#d8b4fe');
+      this.currentSunColor.copy(this.sunLight.color);
+      this.sunLight.intensity = 0.88;
+    } else if (isVoid) {
       // Subtle cool violet-indigo cosmic rim light preserving dramatic dark silhouettes
       this.sunLight.color.set('#818cf8');
       this.currentSunColor.copy(this.sunLight.color);
@@ -786,7 +798,10 @@ export class EnvironmentSystem {
     // Hemisphere ambient fill: Warm sunlit bounce outdoors <-> Balanced moody dark in caves <-> Aqua underwater
     _hemiSky.copy(_skyColor).offsetHSL(0, -0.06, isInferno ? 0.12 : 0.17);
     _hemiGround.copy(_warmBounceGround).lerp(_nightGround, isInferno ? 0.55 : 1 - dayFactor);
-    if (isVoid) {
+    if (isEnd) {
+      _hemiSky.set('#6b21a8');
+      _hemiGround.set('#2e1f3d');
+    } else if (isVoid) {
       _hemiSky.set('#312e81');
       _hemiGround.set('#140f24');
     } else if (isInferno) {
@@ -805,14 +820,16 @@ export class EnvironmentSystem {
 
     this.hemiLight.color.copy(_hemiSky);
     this.hemiLight.groundColor.copy(_hemiGround);
-    const outdoorHemi = isVoid
-      ? 0.56
-      : isInferno
-        ? Math.max(0.54, 0.62 + this.biomeAmbientBoost * 1.1)
-        : Math.max(0.28, 0.36 + dayFactor * 0.56 + this.biomeAmbientBoost) *
-          (this.isRaining ? 0.82 : 1.0);
+    const outdoorHemi = isEnd
+      ? 0.78
+      : isVoid
+        ? 0.56
+        : isInferno
+          ? Math.max(0.54, 0.62 + this.biomeAmbientBoost * 1.1)
+          : Math.max(0.28, 0.36 + dayFactor * 0.56 + this.biomeAmbientBoost) *
+            (this.isRaining ? 0.82 : 1.0);
     // Cave floor stays readable (~0.42 moody dark) so warm torches pop dramatically without pitch-black misery
-    const caveHemi = isVoid ? 0.34 : 0.42;
+    const caveHemi = isEnd ? 0.54 : isVoid ? 0.34 : 0.42;
     const blendedHemi = THREE.MathUtils.lerp(caveHemi, outdoorHemi, skyExp);
     this.hemiLight.intensity =
       THREE.MathUtils.lerp(blendedHemi, blendedHemi * 0.86 + 0.14, uw) * sunCaustic;
@@ -847,10 +864,10 @@ export class EnvironmentSystem {
     const baseFar = biomeFar;
     const caveNear = THREE.MathUtils.lerp(8, baseNear, skyExp);
     const caveFar = THREE.MathUtils.lerp(Math.min(40, preset.fogFar * 0.58), baseFar, skyExp);
-    if (isVoid) {
-      // Cosmic sightline fog lets the distant Guardian Island silhouette loom darkly across the abyss
-      this.fog.near = 68;
-      this.fog.far = Math.max(245, preset.fogFar * 2.2);
+    if (isVoid || isEnd) {
+      // Wide sightline fog so distant Obsidian Pillars and floating End islands loom heroically
+      this.fog.near = isEnd ? 62 : 68;
+      this.fog.far = isEnd ? Math.max(210, preset.fogFar * 1.95) : Math.max(245, preset.fogFar * 2.2);
     } else {
       const uwNear = 1.6;
       const uwFar = this.quality === 'ultra' ? 28 : this.quality === 'high' ? 25 : this.quality === 'medium' ? 21 : 17;

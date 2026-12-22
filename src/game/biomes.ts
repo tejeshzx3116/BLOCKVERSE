@@ -32,7 +32,8 @@ export type BiomeAmbienceProfile =
   | 'crimson_caverns'
   | 'infernal_ocean'
   | 'frozen_inferno'
-  | 'void';
+  | 'void'
+  | 'end';
 
 export interface BiomeDefinition {
   id: BiomeType;
@@ -695,6 +696,29 @@ export const BIOME_DEFS: Record<BiomeType, BiomeDefinition> = {
     leafType: BlockType.VOID_MYCELIUM,
     structureHint: 'void_monolith',
   },
+  'The End': {
+    id: 'The End',
+    label: 'The End',
+    surfaceBlock: BlockType.END_STONE,
+    subsurfaceBlock: BlockType.END_STONE,
+    underwaterBlock: BlockType.OBSIDIAN,
+    foliageTint: [0.68, 0.45, 0.78],
+    grassTint: [0.86, 0.85, 0.64],
+    waterTint: '#1e1038',
+    skyColor: '#0c051a',
+    zenithColor: '#04010a',
+    fogColor: '#190b2e',
+    fogDensityScale: 0.92,
+    sunIntensityScale: 0.45,
+    ambientBoost: 0.16,
+    weatherKind: 'none',
+    rainChanceScale: 0.0,
+    ambience: 'end',
+    treeDensity: 0.0,
+    woodType: BlockType.PURPUR_PILLAR,
+    leafType: BlockType.CHORUS_BLOCK,
+    structureHint: 'end_pillar',
+  },
 };
 
 export function isInfernoBiome(name: BiomeType): boolean {
@@ -705,6 +729,7 @@ export function normalizeLegacyBiome(name: string): BiomeType {
   if (name === 'Snowy Peaks') return 'Snowy Mountains';
   if (
     name === 'Void Expanse' ||
+    name === 'The End' ||
     (ALL_BIOMES as string[]).includes(name) ||
     (INFERNO_BIOMES as string[]).includes(name)
   ) {

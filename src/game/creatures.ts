@@ -276,15 +276,16 @@ export class CreatureManager {
       River: ['swamp_frog', 'cow', 'chicken', 'sheep', 'drowned', 'pig'],
       Mountains: ['goat', 'goat', 'grizzly_bear', 'sheep', 'wolf', 'cow'],
       Volcano: ['cinder_hound', 'magma_cube_medium', 'wolf'],
-      'Lava Fields': ['flarex', 'magma_cube_large', 'ashwalker', 'cinder_strider', 'ember_stalker'],
-      'Ashen Wastes': ['ghast', 'gravemaw', 'skeleton', 'ash_wraith'],
+      'Lava Fields': ['blaze', 'flarex', 'magma_cube_large', 'ashwalker', 'cinder_strider'],
+      'Ashen Wastes': ['blaze', 'ghast', 'gravemaw', 'skeleton', 'ash_wraith'],
       'Ember Forest': ['varkun', 'boarox', 'gravemaw', 'ember_stalker'],
-      'Obsidian Highlands': ['flarex', 'kratos', 'ash_wraith'],
+      'Obsidian Highlands': ['blaze', 'flarex', 'kratos', 'ash_wraith'],
       'Sulfur Marshes': ['meglarox', 'gravemaw', 'sulfur_hopper'],
-      'Crimson Caverns': ['boarox', 'varkun', 'skeleton', 'crimson_crawler'],
+      'Crimson Caverns': ['boarox', 'varkun', 'skeleton', 'crimson_crawler', 'endermen'],
       'Infernal Ocean': ['ashwalker', 'ashwalker', 'abyssal_ray'],
       'Frozen Inferno': ['kratos', 'skeleton', 'endermen', 'frostbound_warden'],
       'Void Expanse': [],
+      'The End': ['endermen', 'endermen', 'endermen', 'endermen', 'endermen'],
     };
 
     const list = biomeStarters[biome] ?? biomeStarters.Plains;
@@ -2172,7 +2173,7 @@ export class CreatureManager {
 
     if (candidates.length === 0) {
       // During daytime in Overworld biomes with no daytime surface hostiles, still check dark caves as fallback
-      if (world.dimension !== 'inferno' && wantHostile && !isNight) {
+      if (world.dimension === 'overworld' && wantHostile && !isNight) {
         const cavePos = findDarkCaveSpiderSpawnPos(world, playerPos, world.getTorchPositions(), {
           maxY: CHUNK_HEIGHT,
         });
@@ -2183,6 +2184,23 @@ export class CreatureManager {
         }
       }
       return;
+    }
+
+    // Authentic rare Overworld nighttime Enderman spawn so players can hunt Ender Pearls in Overworld too
+    if (
+      world.dimension === 'overworld' &&
+      isNight &&
+      wantHostile &&
+      Math.random() < 0.12 &&
+      !this.creatures.some(
+        (c) => c.kind === 'endermen' && c.position.distanceTo(playerPos) < 42
+      )
+    ) {
+      const eY = this.findSafeSpawnY(world, sx, sz, MOB_PROFILES.endermen);
+      if (eY !== null) {
+        this.spawnCreatureAt('endermen', sx, eY, sz, { biome });
+        return;
+      }
     }
 
     let totalWeight = 0;
@@ -2224,8 +2242,8 @@ export class CreatureManager {
       let localCap = 3;
       switch (site.kind) {
         case 'infernal_fortress':
-          roster = ['flarex', 'kratos', 'skeleton'];
-          localCap = 3;
+          roster = ['blaze', 'blaze', 'flarex', 'kratos', 'skeleton'];
+          localCap = 4;
           break;
         case 'bastion_ruin':
           roster = ['varkun', 'kumbaron'];

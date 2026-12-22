@@ -4,6 +4,7 @@ import {
   PlayerAppearancePayload,
 } from '../character/cosmeticCatalog';
 import { getFreshIdToken, getMpBaseUrl } from './socialService';
+import type { TeamSnapshotData } from './teamService';
 import type { DimensionId, PortalLinkRecord } from '../types';
 
 export interface RemotePlayerSnapshot {
@@ -101,6 +102,9 @@ export interface JoinWorldParams {
   appearance: PlayerAppearancePayload;
   initialEdits?: Record<string, number>;
   initialInfernoEdits?: Record<string, number>;
+  initialVoidEdits?: Record<string, number>;
+  teamId?: string;
+  teamCode?: string;
 }
 
 function getWsEndpoint(): string {
@@ -110,16 +114,36 @@ function getWsEndpoint(): string {
   return base;
 }
 
+export interface MpEndStateSnapshot {
+  portalFrames?: Array<[string, { facing: 'north' | 'south' | 'east' | 'west'; hasEye: boolean }]>;
+  endPortalActivated?: boolean;
+  activePortalKey?: string | null;
+  hp?: number;
+  phase?: 'orbit' | 'dive' | 'perch' | 'dying' | 'dead';
+  defeated?: boolean;
+  pos?: { x: number; y: number; z: number };
+  yaw?: number;
+  destroyedCrystals?: number[];
+  dragonEggCollected?: boolean;
+}
+
 export interface MpRoomCallbacks {
   onWorldEditsSnapshot?: (
     edits: Record<string, number>,
     meta?: {
       dimension: DimensionId;
       infernoEdits?: Record<string, number>;
+      voidEdits?: Record<string, number>;
+      endEdits?: Record<string, number>;
+      endState?: MpEndStateSnapshot;
       portals?: PortalLinkRecord[];
     }
   ) => void;
   onPortalRegistered?: (portal: PortalLinkRecord) => void;
+  onEndFrameFilled?: (pkt: { wx: number; wy: number; wz: number; facing: 'north' | 'south' | 'east' | 'west' }) => void;
+  onEndPortalLit?: (pkt: { portalKey: string; centerX: number; centerY: number; centerZ: number }) => void;
+  onEndStateSync?: (state: MpEndStateSnapshot) => void;
+  onEndEyeThrown?: (pkt: { origin: { x: number; y: number; z: number }; dir: { x: number; y: number; z: number }; willBreak: boolean }) => void;
   onBlockUpdated?: (pkt: BlockUpdatedPacket) => void;
   onBlockRejected?: (pkt: BlockRejectPacket) => void;
   onChatMessage?: (msg: ChatMessagePacket) => void;
@@ -132,6 +156,8 @@ export interface MpRoomCallbacks {
   onWorldTime?: (worldTime: number, dayCount: number) => void;
   onRtcSignal?: (pkt: { fromSessionId: string; fromUid: string; signal: unknown }) => void;
   onEmote?: (pkt: { sessionId: string; emote: string }) => void;
+  onTeamUpdated?: (team: TeamSnapshotData) => void;
+  onTeamClosed?: (pkt: { teamId: string; reason: string }) => void;
 }
 
 export class MultiplayerClient {
@@ -237,6 +263,9 @@ export class MultiplayerClient {
       appearance: params.appearance,
       initialEdits: params.initialEdits,
       initialInfernoEdits: params.initialInfernoEdits,
+      initialVoidEdits: params.initialVoidEdits,
+      teamId: params.teamId,
+      teamCode: params.teamCode,
     });
 
     this.attachRoomListeners(room);
@@ -252,12 +281,26 @@ export class MultiplayerClient {
         dimension?: DimensionId;
         edits?: Record<string, number>;
         infernoEdits?: Record<string, number>;
+        voidEdits?: Record<string, number>;
+        endEdits?: Record<string, number>;
+        endState?: MpEndStateSnapshot;
         portals?: PortalLinkRecord[];
       }) => {
         if (pkt?.edits) {
+          const dim: DimensionId =
+            pkt.dimension === 'end'
+              ? 'end'
+              : pkt.dimension === 'void'
+                ? 'void'
+                : pkt.dimension === 'inferno'
+                  ? 'inferno'
+                  : 'overworld';
           this.callbacks.onWorldEditsSnapshot?.(pkt.edits, {
-            dimension: pkt.dimension === 'inferno' ? 'inferno' : 'overworld',
+            dimension: dim,
             infernoEdits: pkt.infernoEdits,
+            voidEdits: pkt.voidEdits,
+            endEdits: pkt.endEdits,
+            endState: pkt.endState,
             portals: pkt.portals,
           });
         }
@@ -267,6 +310,18 @@ export class MultiplayerClient {
       if (portal && typeof portal.id === 'string') {
         this.callbacks.onPortalRegistered?.(portal);
       }
+    });
+    room.onMessage('end_frame_filled', (pkt) => {
+      if (pkt) this.callbacks.onEndFrameFilled?.(pkt);
+    });
+    room.onMessage('end_portal_lit', (pkt) => {
+      if (pkt) this.callbacks.onEndPortalLit?.(pkt);
+    });
+    room.onMessage('end_state_sync', (state: MpEndStateSnapshot) => {
+      if (state) this.callbacks.onEndStateSync?.(state);
+    });
+    room.onMessage('end_eye_thrown', (pkt) => {
+      if (pkt) this.callbacks.onEndEyeThrown?.(pkt);
     });
     room.onMessage('block_updated', (pkt: BlockUpdatedPacket) => {
       this.callbacks.onBlockUpdated?.(pkt);
@@ -310,6 +365,19 @@ export class MultiplayerClient {
     room.onMessage('reconnected', () => {
       this.callbacks.onConnectionState?.('connected');
     });
+    room.onMessage('team_updated', (pkt: { team?: TeamSnapshotData }) => {
+      if (pkt?.team) {
+        this.callbacks.onTeamUpdated?.(pkt.team);
+      }
+    });
+    room.onMessage('team_closed', (pkt: { teamId?: string; reason?: string }) => {
+      if (pkt?.teamId) {
+        this.callbacks.onTeamClosed?.({
+          teamId: pkt.teamId,
+          reason: pkt.reason || 'Team session closed.',
+        });
+      }
+    });
 
     room.onDrop(() => {
       if (this.reconnecting) return;
@@ -347,7 +415,12 @@ export class MultiplayerClient {
             uid: String(p.uid || ''),
             username: String(p.username || 'Player'),
             role: String(p.role || 'member'),
-            dimension: p.dimension === 'inferno' ? 'inferno' : 'overworld',
+            dimension:
+              p.dimension === 'void'
+                ? 'void'
+                : p.dimension === 'inferno'
+                  ? 'inferno'
+                  : 'overworld',
             x: Number(p.x || 0),
             y: Number(p.y || 42),
             z: Number(p.z || 0),
@@ -478,6 +551,39 @@ export class MultiplayerClient {
 
   public sendPortalRegister(portal: PortalLinkRecord) {
     this.worldRoom?.send('portal:register', portal);
+  }
+
+  public sendEndFrameFill(wx: number, wy: number, wz: number, facing: 'north' | 'south' | 'east' | 'west') {
+    this.worldRoom?.send('end:frame_fill', { wx, wy, wz, facing });
+  }
+
+  public sendEndPortalLit(portalKey: string, centerX: number, centerY: number, centerZ: number) {
+    this.worldRoom?.send('end:portal_lit', { portalKey, centerX, centerY, centerZ });
+  }
+
+  public sendEndCrystalBreak(index: number) {
+    this.worldRoom?.send('end:crystal_break', { index });
+  }
+
+  public sendEndDragonHit(
+    hp: number,
+    phase: 'orbit' | 'dive' | 'perch' | 'dying' | 'dead',
+    pos: { x: number; y: number; z: number },
+    yaw: number
+  ) {
+    this.worldRoom?.send('end:dragon_hit', { hp, phase, pos, yaw });
+  }
+
+  public sendEndDragonDefeat() {
+    this.worldRoom?.send('end:dragon_defeat', {});
+  }
+
+  public sendEndEyeThrow(
+    origin: { x: number; y: number; z: number },
+    dir: { x: number; y: number; z: number },
+    willBreak: boolean
+  ) {
+    this.worldRoom?.send('end:eye_throw', { origin, dir, willBreak });
   }
 
   public requestEdits(dimension?: DimensionId) {

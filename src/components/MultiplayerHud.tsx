@@ -15,10 +15,16 @@ import {
   VolumeX,
   LogOut,
   WifiOff,
+  Copy,
+  Check,
+  Crown,
+  UserMinus,
+  XCircle,
 } from 'lucide-react';
 import type { ChatMessagePacket, RemotePlayerSnapshot } from '../game/multiplayer/mpClient';
 import type { VoiceManager } from '../game/multiplayer/voiceManager';
 import type { ReportCategory } from '../game/multiplayer/socialService';
+import type { TeamSnapshotData } from '../game/multiplayer/teamService';
 
 interface MultiplayerHudProps {
   worldName: string;
@@ -38,6 +44,11 @@ interface MultiplayerHudProps {
   onBlockPlayer: (uid: string, username: string) => void;
   onReportPlayer: (uid: string, username: string, category: ReportCategory, details: string) => void;
   onLeaveMultiplayer: () => void;
+  activeTeam?: TeamSnapshotData | null;
+  onLeaveTeam?: () => void;
+  onKickTeamMember?: (targetUid: string) => void;
+  onTransferTeamLeader?: (targetUid: string) => void;
+  onCloseTeam?: () => void;
 }
 
 type OpenDrawer = null | 'chat' | 'voice' | 'players';
@@ -60,8 +71,14 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
   onBlockPlayer,
   onReportPlayer,
   onLeaveMultiplayer,
+  activeTeam,
+  onLeaveTeam,
+  onKickTeamMember,
+  onTransferTeamLeader,
+  onCloseTeam,
 }) => {
   const [drawer, setDrawer] = useState<OpenDrawer>(null);
+  const [codeCopied, setCodeCopied] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [pmTarget, setPmTarget] = useState<string>('');
   const [voiceActive, setVoiceActive] = useState(false);
@@ -76,6 +93,15 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
 
   const me = players.find((p) => p.sessionId === mySessionId);
   const canModerate = me?.role === 'owner' || me?.role === 'moderator';
+  const isTeamLeader = Boolean(activeTeam && activeTeam.leaderUid === myUid);
+  const displayCode = activeTeam?.code || inviteCode;
+
+  const handleCopyHudCode = () => {
+    if (!displayCode) return;
+    void navigator.clipboard?.writeText(displayCode).catch(() => {});
+    setCodeCopied(true);
+    window.setTimeout(() => setCodeCopied(false), 1600);
+  };
 
   const handleToggleVoice = async () => {
     if (!voiceManager) return;
@@ -383,12 +409,44 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
       )}
 
       {drawer === 'players' && (
-        <div className="fixed top-16 right-3 z-40 flex max-h-[360px] w-[min(92vw,320px)] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e1318]/92 text-slate-100 shadow-2xl backdrop-blur-md">
+        <div className="fixed top-16 right-3 z-40 flex max-h-[380px] w-[min(92vw,340px)] flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0e1318]/92 text-slate-100 shadow-2xl backdrop-blur-md">
           <div className="flex items-center justify-between border-b border-white/10 px-3 py-2">
-            <div>
-              <span className="font-display text-xs font-bold tracking-wider text-white">{worldName}</span>
-              {inviteCode && (
-                <p className="font-mono-num text-[10px] tracking-widest text-emerald-300">CODE: {inviteCode}</p>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-display truncate text-xs font-bold tracking-wider text-white">
+                  {worldName}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                    connectionState === 'connected'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : connectionState === 'reconnecting'
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-rose-500/20 text-rose-300'
+                  }`}
+                >
+                  {connectionState}
+                </span>
+              </div>
+              {displayCode && (
+                <div className="mt-1 flex items-center gap-1.5">
+                  <span className="font-mono-num text-[11px] font-bold tracking-widest text-emerald-300">
+                    {activeTeam ? 'TEAM' : 'CODE'}: {displayCode}
+                  </span>
+                  {activeTeam && (
+                    <span className="font-mono-num text-[10px] text-slate-400">
+                      ({activeTeam.members.length}/{activeTeam.maxPlayers})
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleCopyHudCode}
+                    className="inline-flex items-center gap-0.5 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-white/20"
+                  >
+                    {codeCopied ? <Check className="h-2.5 w-2.5" /> : <Copy className="h-2.5 w-2.5" />}
+                    {codeCopied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
               )}
             </div>
             <button onClick={() => setDrawer(null)} className="p-1 text-slate-400 hover:text-white">
@@ -396,16 +454,34 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
             </button>
           </div>
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
-            {players.map((p) => (
+            {players.map((p) => {
+              const isLeaderBadge = activeTeam?.leaderUid === p.uid;
+              return (
               <div key={p.sessionId} className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 text-xs">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    {p.role === 'owner' && <Shield className="h-3 w-3 text-amber-300" />}
-                    {p.role === 'moderator' && <Shield className="h-3 w-3 text-sky-300" />}
+                    {isLeaderBadge && <Crown className="h-3 w-3 shrink-0 text-amber-300" />}
+                    {!isLeaderBadge && p.role === 'owner' && <Shield className="h-3 w-3 text-amber-300" />}
+                    {!isLeaderBadge && p.role === 'moderator' && <Shield className="h-3 w-3 text-sky-300" />}
                     <span className="truncate font-semibold text-white">{p.username}</span>
                     {p.dimension === 'inferno' && (
                       <span className="rounded bg-orange-600/35 px-1 py-0 text-[9px] font-bold text-orange-200">
                         INF
+                      </span>
+                    )}
+                    {p.dimension === 'void' && (
+                      <span className="rounded bg-violet-600/40 px-1 py-0 text-[9px] font-bold text-violet-200">
+                        VOID
+                      </span>
+                    )}
+                    {p.dimension === 'end' && (
+                      <span className="rounded bg-fuchsia-700/45 px-1 py-0 text-[9px] font-bold text-fuchsia-200">
+                        END
+                      </span>
+                    )}
+                    {p.dimension === 'end' && (
+                      <span className="rounded bg-fuchsia-700/45 px-1 py-0 text-[9px] font-bold text-fuchsia-200">
+                        END
                       </span>
                     )}
                     {p.sessionId === mySessionId && <span className="text-[10px] text-emerald-400">(you)</span>}
@@ -416,6 +492,28 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
                 </div>
                 {p.sessionId !== mySessionId && (
                   <div className="flex shrink-0 items-center gap-1">
+                    {isTeamLeader && activeTeam?.members.some((m) => m.uid === p.uid) && (
+                      <>
+                        {onTransferTeamLeader && (
+                          <button
+                            onClick={() => onTransferTeamLeader(p.uid)}
+                            title="Make Leader"
+                            className="rounded bg-amber-500/20 px-1.5 py-1 text-[10px] text-amber-200 hover:bg-amber-500/35"
+                          >
+                            <Crown className="h-3 w-3" />
+                          </button>
+                        )}
+                        {onKickTeamMember && (
+                          <button
+                            onClick={() => onKickTeamMember(p.uid)}
+                            title="Remove from team"
+                            className="rounded bg-rose-500/20 px-1.5 py-1 text-[10px] text-rose-200 hover:bg-rose-500/35"
+                          >
+                            <UserMinus className="h-3 w-3" />
+                          </button>
+                        )}
+                      </>
+                    )}
                     {canModerate && p.role !== 'owner' && (
                       <>
                         <button
@@ -455,7 +553,8 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {reportTarget && (
               <form onSubmit={handleReportSubmit} className="mt-2 space-y-2 rounded-lg border border-amber-400/30 bg-amber-500/10 p-2">
@@ -488,7 +587,29 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
               </form>
             )}
           </div>
-          <div className="border-t border-white/10 p-2">
+          <div className="space-y-1.5 border-t border-white/10 p-2">
+            {activeTeam && (
+              <div className="flex gap-1.5">
+                {onLeaveTeam && (
+                  <button
+                    onClick={onLeaveTeam}
+                    className="flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-lg bg-white/10 text-[11px] font-semibold text-slate-200 hover:bg-white/20"
+                  >
+                    <LogOut className="h-3 w-3" />
+                    Leave Team
+                  </button>
+                )}
+                {isTeamLeader && onCloseTeam && (
+                  <button
+                    onClick={onCloseTeam}
+                    className="flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-lg bg-rose-500/20 text-[11px] font-bold text-rose-200 hover:bg-rose-500/35"
+                  >
+                    <XCircle className="h-3 w-3" />
+                    Close Team
+                  </button>
+                )}
+              </div>
+            )}
             <button
               onClick={onLeaveMultiplayer}
               className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 text-xs font-semibold text-rose-200 hover:bg-rose-500/25"

@@ -257,13 +257,20 @@ export const GameHud: React.FC<GameHudProps> = ({
               VOID
             </span>
           )}
+          {hud.dimension === 'end' && (
+            <span className="rounded bg-fuchsia-800/45 border border-fuchsia-400/50 px-1 py-0 text-[9px] font-bold tracking-wide text-fuchsia-200">
+              END
+            </span>
+          )}
           <span
             className={
               hud.dimension === 'inferno'
                 ? 'text-orange-300 font-semibold'
                 : hud.dimension === 'void'
                   ? 'text-violet-300 font-semibold'
-                  : 'text-emerald-300 font-semibold'
+                  : hud.dimension === 'end'
+                    ? 'text-fuchsia-300 font-semibold'
+                    : 'text-emerald-300 font-semibold'
             }
           >
             {hud.biome}
@@ -284,7 +291,9 @@ export const GameHud: React.FC<GameHudProps> = ({
               ? 'Inferno'
               : hud.dimension === 'void'
                 ? 'Cosmic Abyss'
-                : `Day ${hud.dayCount} · ${hud.isRaining ? 'Rain' : hud.timeLabel}`}
+                : hud.dimension === 'end'
+                  ? 'The End'
+                  : `Day ${hud.dayCount} · ${hud.isRaining ? 'Rain' : hud.timeLabel}`}
           </span>
         </div>
         {hud.dimension === 'void' && hud.gravityMode && hud.gravityMode !== 'normal' && (
@@ -313,6 +322,29 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         )}
       </div>
+
+      {hud.endBoss && !hud.endBoss.defeated && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1 w-[min(420px,68vw)]"
+          style={{ top: 'max(10px, env(safe-area-inset-top))' }}
+        >
+          <div className="w-full flex items-baseline justify-between px-0.5 text-[11px] sm:text-xs font-bold tracking-wide text-fuchsia-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
+            <span>{hud.endBoss.name}</span>
+            <span className="flex items-center gap-2 font-mono-num text-[10px] sm:text-[11px] text-fuchsia-200/90">
+              <span>Crystals {hud.endBoss.crystalsAlive}/{hud.endBoss.crystalsTotal}</span>
+              <span>{hud.endBoss.hp}/{hud.endBoss.maxHp}</span>
+            </span>
+          </div>
+          <div className="w-full h-2.5 sm:h-3 rounded-sm bg-[#160b24]/90 border border-fuchsia-400/55 overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
+            <div
+              className="h-full bg-gradient-to-r from-purple-700 via-fuchsia-500 to-pink-400 transition-[width] duration-150 ease-out"
+              style={{
+                width: `${Math.max(0, Math.min(100, (hud.endBoss.hp / Math.max(1, hud.endBoss.maxHp)) * 100))}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Top-Right: Reliable Inventory & Pause buttons (above touch look layer) */}
       <div

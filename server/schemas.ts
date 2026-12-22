@@ -43,7 +43,7 @@ export class PlayerState extends Schema {
   uid: string = '';
   username: string = 'Player';
   role: string = 'member'; // owner | moderator | member
-  dimension: string = 'overworld'; // overworld | inferno
+  dimension: string = 'overworld'; // overworld | inferno | void | end | end
   x: number = 0;
   y: number = 42;
   z: number = 0;

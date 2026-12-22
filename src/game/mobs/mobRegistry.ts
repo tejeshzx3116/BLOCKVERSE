@@ -73,7 +73,8 @@ export type MobSpeciesId =
   | 'gravemaw'
   | 'endermen'
   | 'meglarox'
-  | 'dracula';
+  | 'dracula'
+  | 'blaze';
 
 export type MobDisposition = 'passive' | 'neutral' | 'hostile';
 export type MobBodyArchetype =
@@ -111,7 +112,8 @@ export type MobBodyArchetype =
   | 'gravemaw'
   | 'endermen'
   | 'meglarox'
-  | 'dracula';
+  | 'dracula'
+  | 'blaze';
 
 export type MobSoundVoice =
   | 'cow'
@@ -156,7 +158,8 @@ export type MobSoundVoice =
   | 'gravemaw'
   | 'endermen'
   | 'meglarox'
-  | 'dracula';
+  | 'dracula'
+  | 'blaze';
 
 export type SheepWoolColor =
   | 'white'
@@ -281,6 +284,7 @@ export const WOLF_BIOME_COATS: Record<BiomeType, WolfCoatVariant[]> = {
   'Infernal Ocean': ['ashen', 'black'],
   'Frozen Inferno': ['snowy', 'ashen'],
   'Void Expanse': ['black', 'ashen'],
+  'The End': ['black', 'ashen'],
 };
 
 export const ALL_WOLF_COATS: WolfCoatVariant[] = [
@@ -2355,8 +2359,8 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     detectRange: 26,
     radius: 0.42,
     height: 2.86,
-    biomes: ['Crimson Caverns', 'Frozen Inferno'],
-    spawnWeight: 4,
+    biomes: ['Crimson Caverns', 'Frozen Inferno', 'The End'],
+    spawnWeight: 6,
     spawnTime: 'any',
     naturalSpawn: true,
     fireImmune: true,
@@ -2365,12 +2369,12 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     soundVoice: 'endermen',
     xpReward: 16,
     drops: [
-      { item: 'obsidian_shard', min: 1, max: 2 },
-      { item: 'inferno_quartz', min: 0, max: 2, chance: 0.5 },
+      { item: 'ender_pearl', min: 1, max: 2 },
+      { item: 'obsidian_shard', min: 0, max: 1, chance: 0.45 },
     ],
     eggPrimary: '#09090b',
     eggAccent: '#c084fc',
-    eggDescription: 'Tall shadowy teleporter. Provoked by direct eye contact or sudden strikes.',
+    eggDescription: 'Tall shadowy teleporter. Drops Ender Pearls and attacks when stared at or struck.',
   },
   meglarox: {
     id: 'meglarox',
@@ -2448,6 +2452,42 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     eggAccent: '#dc2626',
     eggDescription: 'Ancient winged Inferno apex dragon. Extremely rare sovereign of Obsidian Highlands & Volcanic Lairs.',
   },
+  blaze: {
+    id: 'blaze',
+    displayName: 'BLAZE',
+    family: 'inferno',
+    disposition: 'hostile',
+    archetype: 'blaze',
+    maxHp: 22,
+    walkSpeed: 2.3,
+    chaseSpeed: 3.4,
+    attackDamage: 5,
+    attackRange: 13,
+    detectRange: 22,
+    radius: 0.46,
+    height: 1.85,
+    biomes: ['Lava Fields', 'Obsidian Highlands', 'Ashen Wastes'],
+    spawnWeight: 14,
+    spawnTime: 'any',
+    naturalSpawn: true,
+    fireImmune: true,
+    flyHeight: 3.2,
+    rangedAttack: {
+      arrowEffect: 'fireball',
+      preferredDist: 11,
+      cooldown: 2.3,
+      projectileSpeed: 13.5,
+    },
+    soundVoice: 'blaze',
+    xpReward: 14,
+    drops: [
+      { item: 'blaze_rod', min: 1, max: 2 },
+      { item: 'ember_shard', min: 0, max: 1, chance: 0.35 },
+    ],
+    eggPrimary: '#f59e0b',
+    eggAccent: '#fef08a',
+    eggDescription: 'Hovering fiery sentinel orbited by golden rods. Drops Blaze Rods used to craft Eyes of Ender.',
+  },
 };
 
 /**
@@ -2515,6 +2555,7 @@ export const STAGE1_SPAWN_EGG_SPECIES: MobSpeciesId[] = [
   'endermen',
   'meglarox',
   'dracula',
+  'blaze',
 ];
 
 export function pickWeightedSheepColor(): SheepWoolColor {

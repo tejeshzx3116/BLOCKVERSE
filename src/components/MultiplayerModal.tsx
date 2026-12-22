@@ -29,6 +29,8 @@ import {
   sendWorldInviteDoc,
   UserProfileData,
 } from '../game/multiplayer/socialService';
+import { fetchMyTeam, TeamSnapshotData } from '../game/multiplayer/teamService';
+import { TeamsPanel } from './TeamsPanel';
 
 export interface ActiveMpLaunch {
   isPublic: boolean;
@@ -43,30 +45,42 @@ export interface ActiveMpLaunch {
   moderatorUids?: string[];
   bannedUids?: string[];
   inviteCode?: string;
+  teamId?: string;
+  teamCode?: string;
 }
 
 interface MultiplayerModalProps {
   open: boolean;
   profile: UserProfileData | null;
   initialJoinCode?: string;
+  activeTeam?: TeamSnapshotData | null;
+  onTeamChange?: (team: TeamSnapshotData | null) => void;
   onLaunchMultiplayer: (launch: ActiveMpLaunch) => void;
   onInvitePing?: (toUid: string, worldId: string, worldName: string, inviteCode: string) => void;
   onRequireAuth: () => void;
   onClose: () => void;
 }
 
-type MpTab = 'public' | 'private';
+type MpTab = 'public' | 'private' | 'teams';
 
 export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   open,
   profile,
   initialJoinCode,
+  activeTeam,
+  onTeamChange,
   onLaunchMultiplayer,
   onInvitePing,
   onRequireAuth,
   onClose,
 }) => {
   const [tab, setTab] = useState<MpTab>('public');
+  const [localTeam, setLocalTeam] = useState<TeamSnapshotData | null>(activeTeam || null);
+  const currentTeam = onTeamChange ? (activeTeam ?? null) : localTeam;
+  const setCurrentTeam = (next: TeamSnapshotData | null) => {
+    setLocalTeam(next);
+    onTeamChange?.(next);
+  };
   const [publicServers, setPublicServers] = useState<PublicServerListing[]>([]);
   const [serverQuery, setServerQuery] = useState('');
   const [modeFilter, setModeFilter] = useState<'all' | 'survival' | 'creative'>('all');
@@ -80,7 +94,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [createMode, setCreateMode] = useState<'survival' | 'creative'>('survival');
   const [createPvp, setCreatePvp] = useState(false);
   const [createDiff, setCreateDiff] = useState<'peaceful' | 'normal' | 'hard'>('normal');
-  const [createMax, setCreateMax] = useState(8);
+  const [createMax, setCreateMax] = useState(20);
   const [inviteWorld, setInviteWorld] = useState<PrivateWorldMeta | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [loading, setLoading] = useState(false);
@@ -98,12 +112,14 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const loadPrivate = async () => {
     if (!profile) return;
     try {
-      const [ws, fr] = await Promise.all([
+      const [ws, fr, tm] = await Promise.all([
         listMyPrivateWorlds(profile.uid),
         loadFriendships(profile.uid),
+        fetchMyTeam().catch(() => null),
       ]);
       setPrivateWorlds(ws);
       setFriends(fr);
+      setCurrentTeam(tm);
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Could not load private worlds.');
     }
@@ -271,10 +287,10 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
         </header>
 
         {/* Primary Tabs */}
-        <div className="flex shrink-0 gap-2 border-b border-white/10 bg-[#0b1015]/80 px-4 py-2.5">
+        <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-white/10 bg-[#0b1015]/80 px-4 py-2.5">
           <button
             onClick={() => setTab('public')}
-            className={`flex min-h-[40px] items-center gap-2 rounded-lg px-4 text-xs font-bold transition ${
+            className={`flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg px-4 text-xs font-bold transition ${
               tab === 'public'
                 ? 'bg-emerald-500 text-slate-950'
                 : 'bg-white/5 text-slate-300 hover:bg-white/10'
@@ -285,7 +301,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           </button>
           <button
             onClick={() => setTab('private')}
-            className={`flex min-h-[40px] items-center gap-2 rounded-lg px-4 text-xs font-bold transition ${
+            className={`flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg px-4 text-xs font-bold transition ${
               tab === 'private'
                 ? 'bg-emerald-500 text-slate-950'
                 : 'bg-white/5 text-slate-300 hover:bg-white/10'
@@ -293,6 +309,22 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           >
             <Lock className="h-4 w-4" />
             Private Worlds
+          </button>
+          <button
+            onClick={() => setTab('teams')}
+            className={`flex min-h-[40px] shrink-0 items-center gap-2 rounded-lg px-4 text-xs font-bold transition ${
+              tab === 'teams'
+                ? 'bg-emerald-500 text-slate-950'
+                : 'bg-white/5 text-slate-300 hover:bg-white/10'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            Teams
+            {currentTeam && (
+              <span className="font-mono-num rounded bg-black/25 px-1.5 py-0.5 text-[10px]">
+                {currentTeam.members.length}/{currentTeam.maxPlayers}
+              </span>
+            )}
           </button>
         </div>
 
@@ -303,7 +335,57 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             </div>
           )}
 
-          {tab === 'public' ? (
+          {tab === 'teams' ? (
+            !profile ? (
+              <div className="rounded-xl border border-white/10 bg-white/5 p-6 text-center">
+                <Users className="mx-auto mb-2 h-7 w-7 text-emerald-400" />
+                <p className="text-sm font-semibold text-white">Sign in required for Teams</p>
+                <p className="mt-1 text-xs text-slate-400">
+                  Create a unique 6-character team code or join a friend&apos;s shared world (up to 20 players).
+                </p>
+                <button
+                  onClick={() => {
+                    onClose();
+                    onRequireAuth();
+                  }}
+                  className="mt-4 min-h-[42px] rounded-lg bg-emerald-500 px-5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  Sign In
+                </button>
+              </div>
+            ) : (
+              <TeamsPanel
+                profile={profile}
+                publicServers={publicServers}
+                privateWorlds={privateWorlds}
+                activeTeam={currentTeam}
+                onTeamChange={setCurrentTeam}
+                onLaunchTeam={(team) => {
+                  onLaunchMultiplayer({
+                    isPublic: team.destinationKind === 'public',
+                    worldId: team.worldId,
+                    worldName: team.worldName,
+                    seed: team.seed,
+                    gameMode: team.gameMode,
+                    pvpEnabled: team.pvpEnabled,
+                    difficulty: team.difficulty,
+                    maxPlayers: team.maxPlayers,
+                    ownerUid: team.ownerUid || undefined,
+                    moderatorUids: team.moderatorUids,
+                    bannedUids: team.bannedUids,
+                    teamId: team.teamId,
+                    teamCode: team.code,
+                  });
+                  onClose();
+                }}
+                onRequestCreatePrivateWorld={() => {
+                  setTab('private');
+                  setShowCreate(true);
+                }}
+                onStatusMessage={setStatusMsg}
+              />
+            )
+          ) : tab === 'public' ? (
             <div className="space-y-4">
               {/* Search & filter bar */}
               <div className="flex flex-col gap-2 sm:flex-row">
@@ -480,7 +562,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                           onChange={(e) => setCreateMax(Number(e.target.value))}
                           className="rounded-lg border border-white/15 bg-[#0e1318] px-2.5 py-2 text-xs text-white"
                         >
-                          {[2, 4, 6, 8, 12, 16].map((n) => (
+                          {[2, 4, 6, 8, 12, 16, 20].map((n) => (
                             <option key={n} value={n}>{n} Players</option>
                           ))}
                         </select>

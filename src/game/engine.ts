@@ -131,6 +131,9 @@ import {
   BlockType,
   DamageCause,
   DimensionId,
+  EndFrameFacing,
+  EndPortalFrameMeta,
+  EndProgressionState,
   EquipmentState,
   FurnaceState,
   GameMode,
@@ -147,6 +150,27 @@ import {
   VoidProgressionState,
   WorldSaveData,
 } from './types';
+import {
+  END_ARRIVAL_SPAWN,
+  END_BASE_Y,
+  END_FALL_HAZARD_Y,
+  getExitPortalBlocks,
+} from './endGen';
+import {
+  createDefaultEndState,
+  endFrameKey,
+  facingFromLookDirection,
+  findActivePortalNearRemovedFrame,
+  findStrongholdByFrame,
+  findValidPortalRingAtFrame,
+  validateStrongholdPortalReady,
+} from './endPortal';
+import {
+  DragonPhase,
+  EndBossManager,
+  EndPortalFrameVisuals,
+  EyeOfEnderManager,
+} from './endBoss';
 import {
   VOID_FALL_HAZARD_Y,
   VOID_MAIN_SPAWN,
@@ -397,6 +421,7 @@ export class BlockverseEngine {
       stations: Array<[string, StationState]>;
       creatures?: CreatureSaveSnapshot[];
       voidState?: VoidProgressionState;
+      endState?: EndProgressionState;
     }
   > = {
     overworld: { modifiedBlocks: [], chests: [], furnaces: [], stations: [] },
@@ -408,7 +433,20 @@ export class BlockverseEngine {
       stations: [],
       voidState: createDefaultVoidState(),
     },
+    end: {
+      modifiedBlocks: [],
+      chests: [],
+      furnaces: [],
+      stations: [],
+      endState: createDefaultEndState(),
+    },
   };
+  private endBoss: EndBossManager | null = null;
+  private eyeOfEnder: EyeOfEnderManager | null = null;
+  private endFrameVisuals: EndPortalFrameVisuals | null = null;
+  private endFrameSyncAccum = 0;
+  private endBossMpSyncAccum = 0;
+  private endBossAuthority = true;
   private gravitySample: GravitySample = {
     mode: 'normal',
     label: 'Normal Gravity',
@@ -478,6 +516,12 @@ export class BlockverseEngine {
     ) => void;
     onPortalEnter?: (toDim: DimensionId, x: number, y: number, z: number) => void;
     onPortalRegister?: (portal: PortalLinkRecord) => void;
+    onEndFrameFill?: (wx: number, wy: number, wz: number, facing: EndFrameFacing) => void;
+    onEndPortalLit?: (portalKey: string, centerX: number, centerY: number, centerZ: number) => void;
+    onEndCrystalBreak?: (index: number) => void;
+    onEndDragonHit?: (hp: number, phase: DragonPhase, pos: { x: number; y: number; z: number }, yaw: number) => void;
+    onEndDragonDefeat?: () => void;
+    onEndEyeThrow?: (origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, willBreak: boolean) => void;
   } | null = null;
   private mpActive = false;
 
@@ -1099,6 +1143,21 @@ export class BlockverseEngine {
       this.creatures.dispose();
     }
 
+    if (this.endBoss) {
+      this.endBoss.dispose();
+      this.endBoss = null;
+    }
+    if (!this.eyeOfEnder) {
+      this.eyeOfEnder = new EyeOfEnderManager(this.scene);
+    } else {
+      this.eyeOfEnder.clear();
+    }
+    if (!this.endFrameVisuals) {
+      this.endFrameVisuals = new EndPortalFrameVisuals(this.scene);
+    } else {
+      this.endFrameVisuals.clear();
+    }
+
     const preset = GRAPHICS_PRESETS[this.resolvedQuality];
     const shadows = !this.isSoftwareGl && preset.shadowsEnabled;
     this.world = new VoxelWorld(
@@ -1109,6 +1168,10 @@ export class BlockverseEngine {
       this.waterTexture,
       dimension
     );
+    const endState = this.getEndState(seed);
+    if (dimension === 'end') {
+      this.world.setExitPortalOpen(endState.dragonDefeated);
+    }
     this.world.setGraphicsOptions({
       aoStrength: preset.aoStrength,
       foliageDetail: this.settings.foliageDetail !== false,
@@ -1129,8 +1192,228 @@ export class BlockverseEngine {
     this.creatures.setQuality(this.resolvedQuality);
     this.scene.add(this.creatures.group);
 
+    if (dimension === 'end') {
+      this.endBoss = new EndBossManager(
+        this.scene,
+        endState.destroyedCrystals,
+        endState.dragonDefeated,
+        {
+          onDamagePlayer: (amount, kx, ky, kz) => {
+            if (this.gameMode === 'survival') {
+              this.playerVel.x += kx;
+              this.playerVel.y = Math.max(this.playerVel.y, ky);
+              this.playerVel.z += kz;
+              this.damagePlayer(amount, 'mob', 'Ender Dragon');
+            }
+          },
+          onCrystalDestroyed: (index) => {
+            const st = this.getEndState(seed);
+            if (!st.destroyedCrystals.includes(index)) {
+              st.destroyedCrystals.push(index);
+              this.dimensionData.end.endState = st;
+            }
+            if (this.mpActive) {
+              this.mpHooks?.onEndCrystalBreak?.(index);
+            } else {
+              this.saveNow(false);
+            }
+            this.showToast('End Crystal destroyed!');
+            this.emitHud();
+          },
+          onDragonHit: (hp) => {
+            if (this.mpActive && this.endBoss) {
+              const p = this.endBoss.getDragonPosition();
+              this.mpHooks?.onEndDragonHit?.(hp, this.endBoss.phase, { x: p.x, y: p.y, z: p.z }, 0);
+            }
+            this.emitHud();
+          },
+          onDefeated: () => {
+            this.handleEnderDragonDefeated();
+          },
+          onBurstParticles: (pos, color, count, speed) => {
+            this.spawnColorBurst(pos, color, count, speed);
+          },
+          onSound: (kind) => this.sound.playDragonSound(kind),
+        }
+      );
+    }
+
     if (this.activeAddons.length > 0) {
       this.applyAddonsList(this.activeAddons, false);
+    }
+    this.endFrameSyncAccum = 0;
+  }
+
+  private getEndState(seedOverride?: number): EndProgressionState {
+    if (!this.dimensionData.end.endState) {
+      this.dimensionData.end.endState = createDefaultEndState(seedOverride ?? this.world?.seed);
+    }
+    const es = this.dimensionData.end.endState;
+    if (es.portalFrames.length === 0 && (seedOverride !== undefined || this.world?.seed !== undefined)) {
+      const def = createDefaultEndState(seedOverride ?? this.world.seed);
+      es.portalFrames = def.portalFrames;
+    }
+    return {
+      portalFrames: es.portalFrames.map(([k, v]) => [k, { facing: v.facing, hasEye: Boolean(v.hasEye) }]),
+      endPortalActivated: Boolean(es.endPortalActivated),
+      activePortalKey: es.activePortalKey ?? null,
+      dragonDefeated: Boolean(es.dragonDefeated),
+      destroyedCrystals: Array.isArray(es.destroyedCrystals) ? [...es.destroyedCrystals] : [],
+      dragonEggCollected: Boolean(es.dragonEggCollected),
+    };
+  }
+
+  private getEndFrameMap(): Map<string, EndPortalFrameMeta> {
+    const es = this.getEndState(this.world?.seed);
+    return new Map<string, EndPortalFrameMeta>(es.portalFrames);
+  }
+
+  private setEndFrameMeta(key: string, meta: EndPortalFrameMeta) {
+    const es = this.getEndState(this.world?.seed);
+    const map = new Map<string, EndPortalFrameMeta>(es.portalFrames);
+    map.set(key, meta);
+    es.portalFrames = Array.from(map.entries());
+    this.dimensionData.end.endState = es;
+  }
+
+  private deleteEndFrameMeta(key: string) {
+    const es = this.getEndState(this.world?.seed);
+    const map = new Map<string, EndPortalFrameMeta>(es.portalFrames);
+    if (!map.delete(key)) return;
+    es.portalFrames = Array.from(map.entries());
+    this.dimensionData.end.endState = es;
+  }
+
+  private deactivateBrokenEndPortal(wx: number, wy: number, wz: number) {
+    const toClear = findActivePortalNearRemovedFrame(
+      wx,
+      wy,
+      wz,
+      (x, y, z) => this.world.getBlock(x, y, z)
+    );
+    if (toClear.length === 0) return;
+    for (const pos of toClear) {
+      this.world.setBlock(pos.x, pos.y, pos.z, BlockType.AIR);
+      if (this.mpActive) {
+        this.mpHooks?.onBlockEdit?.(
+          pos.x,
+          pos.y,
+          pos.z,
+          BlockType.AIR,
+          'break',
+          BlockType.END_PORTAL,
+          this.activeDimension
+        );
+      }
+    }
+    this.showToast('End Portal deactivated');
+  }
+
+  private handleEnderDragonDefeated() {
+    const es = this.getEndState(this.world?.seed);
+    if (!es.dragonDefeated) {
+      es.dragonDefeated = true;
+      this.dimensionData.end.endState = es;
+      this.world.setExitPortalOpen(true);
+      for (const blk of getExitPortalBlocks()) {
+        this.world.setBlock(blk.x, blk.y, blk.z, BlockType.END_PORTAL);
+        this.mpHooks?.onBlockEdit?.(
+          blk.x,
+          blk.y,
+          blk.z,
+          BlockType.END_PORTAL,
+          'place',
+          BlockType.AIR,
+          'end'
+        );
+      }
+      if (!es.dragonEggCollected) {
+        this.world.setBlock(0, END_BASE_Y + 5, 0, BlockType.DRAGON_EGG);
+        this.mpHooks?.onBlockEdit?.(
+          0,
+          END_BASE_Y + 5,
+          0,
+          BlockType.DRAGON_EGG,
+          'place',
+          BlockType.AIR,
+          'end'
+        );
+      }
+      this.addXp(500);
+      this.sound.playEndPortalActivate();
+      this.showToast('Ender Dragon defeated! Exit Portal & Dragon Egg unlocked!');
+      if (this.mpActive) {
+        this.mpHooks?.onEndDragonDefeat?.();
+      } else {
+        this.saveNow(false);
+      }
+      this.emitHud();
+    }
+  }
+
+  private spawnColorBurst(pos: THREE.Vector3, hexStr: string, count: number, speed = 5.5) {
+    const hex = new THREE.Color(hexStr).getHex();
+    let spawned = 0;
+    for (let i = 0; i < this.debrisPool.length && spawned < count; i++) {
+      const p = this.debrisPool[i];
+      if (!p.active) {
+        p.active = true;
+        p.pos.set(
+          pos.x + (Math.random() - 0.5) * 0.45,
+          pos.y + (Math.random() - 0.5) * 0.45,
+          pos.z + (Math.random() - 0.5) * 0.45
+        );
+        p.vel.set(
+          (Math.random() - 0.5) * speed * 1.4,
+          (Math.random() - 0.15) * speed,
+          (Math.random() - 0.5) * speed * 1.4
+        );
+        p.rot.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        p.life = 0;
+        p.maxLife = 0.55 + Math.random() * 0.45;
+        this.debrisMesh.setColorAt(i, _color.setHex(hex));
+        spawned++;
+      }
+    }
+    if (spawned > 0 && this.debrisMesh.instanceColor) {
+      this.debrisMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private activatePortalAt(centerX: number, centerY: number, centerZ: number) {
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const px = centerX + dx;
+        const py = centerY;
+        const pz = centerZ + dz;
+        this.world.setBlock(px, py, pz, BlockType.END_PORTAL);
+        if (this.mpActive) {
+          this.mpHooks?.onBlockEdit?.(
+            px,
+            py,
+            pz,
+            BlockType.END_PORTAL,
+            'place',
+            BlockType.AIR,
+            this.activeDimension
+          );
+        }
+      }
+    }
+    const es = this.getEndState(this.world.seed);
+    es.endPortalActivated = true;
+    es.activePortalKey = endFrameKey(centerX, centerY, centerZ);
+    this.dimensionData.end.endState = es;
+
+    const center = new THREE.Vector3(centerX + 0.5, centerY + 1.0, centerZ + 0.5);
+    this.spawnColorBurst(center, '#a855f7', 36, 9.5);
+    this.spawnColorBurst(center, '#2dd4bf', 24, 7.5);
+    this.sound.playEndPortalActivate();
+    this.showToast('End Portal Activated! Step in to enter The End.');
+    if (this.mpActive) {
+      this.mpHooks?.onEndPortalLit?.(es.activePortalKey, centerX, centerY, centerZ);
+    } else {
+      this.saveNow(false);
     }
   }
 
@@ -1162,6 +1445,15 @@ export class BlockverseEngine {
         this.activeDimension === 'void'
           ? this.getVoidState()
           : this.dimensionData[this.activeDimension].voidState,
+      endState:
+        this.activeDimension === 'end'
+          ? {
+              ...this.getEndState(this.world.seed),
+              destroyedCrystals: this.endBoss
+                ? this.endBoss.getDestroyedCrystalIndices()
+                : this.getEndState(this.world.seed).destroyedCrystals,
+            }
+          : this.dimensionData[this.activeDimension].endState,
     };
   }
 
@@ -1321,7 +1613,13 @@ export class BlockverseEngine {
    * Checks the player's full bounding footprint (feet, torso, head across ±0.26 X/Z)
    * so standing near the edge of an active Obsidian portal always registers reliably.
    */
-  private detectPortalOverlap(): { x: number; y: number; z: number; axis: 'x' | 'z' } | null {
+  private detectPortalOverlap(): {
+    x: number;
+    y: number;
+    z: number;
+    axis: 'x' | 'z';
+    kind: 'inferno' | 'end';
+  } | null {
     const offsets: ReadonlyArray<[number, number]> = [
       [0, 0],
       [0.26, 0],
@@ -1335,11 +1633,15 @@ export class BlockverseEngine {
       for (const [ox, oz] of offsets) {
         const px = Math.floor(this.playerPos.x + ox);
         const pz = Math.floor(this.playerPos.z + oz);
-        if (this.world.getBlock(px, py, pz) === BlockType.INFERNO_PORTAL) {
+        const blk = this.world.getBlock(px, py, pz);
+        if (blk === BlockType.END_PORTAL) {
+          return { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z, axis: 'x', kind: 'end' };
+        }
+        if (blk === BlockType.INFERNO_PORTAL) {
           const hasX =
             this.world.getBlock(px + 1, py, pz) === BlockType.INFERNO_PORTAL ||
             this.world.getBlock(px - 1, py, pz) === BlockType.INFERNO_PORTAL;
-          return { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z, axis: hasX ? 'x' : 'z' };
+          return { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z, axis: hasX ? 'x' : 'z', kind: 'inferno' };
         }
       }
     }
@@ -1366,8 +1668,16 @@ export class BlockverseEngine {
     // 1. Preserve origin dimension edits & containers cleanly (player inventory/stats stay intact)
     this.snapshotActiveDimension();
 
-    // 2. Classic 1:8 coordinate scaling between Overworld and Inferno
-    const destScaled = scalePortalCoords(fromAnchor.x, fromAnchor.z, fromDim, targetDim);
+    // 2. Coordinate destination: fixed arrival island for The End, spawn/bed for Overworld return from End, else 1:8 portal scaling
+    const destScaled =
+      targetDim === 'end'
+        ? { x: Math.floor(END_ARRIVAL_SPAWN.x), z: Math.floor(END_ARRIVAL_SPAWN.z) }
+        : fromDim === 'end' && targetDim === 'overworld'
+          ? {
+              x: Math.floor(this.spawnOverride?.x ?? 0),
+              z: Math.floor(this.spawnOverride?.z ?? 0),
+            }
+          : scalePortalCoords(fromAnchor.x, fromAnchor.z, fromDim, targetDim);
 
     // 3. Swap VoxelWorld & restore target dimension container state
     const targetBucket = this.dimensionData[targetDim];
@@ -1503,7 +1813,13 @@ export class BlockverseEngine {
     this.infernoTransitioning = false;
 
     this.showToast(
-      targetDim === 'inferno' ? 'Entered the INFERNO dimension' : 'Returned to the Overworld'
+      targetDim === 'inferno'
+        ? 'Entered the INFERNO dimension'
+        : targetDim === 'end'
+          ? 'Entered THE END'
+          : targetDim === 'void'
+            ? 'Entered THE VOID'
+            : 'Returned to the Overworld'
     );
 
     if (this.mpActive) {
@@ -1545,24 +1861,65 @@ export class BlockverseEngine {
     // Ensure portal result exists even if finishing early via fallback
     let result = session.portalResult;
     if (!result) {
-      this.world.pregenerateAround(
-        new THREE.Vector3(session.destScaled.x, 48, session.destScaled.z),
-        Math.min(2, this.getRenderDistance())
-      );
-      result = findOrCreateReturnPortal(
-        this.world,
-        session.toDim,
-        session.destScaled.x,
-        session.destScaled.z,
-        session.fromAnchor.axis,
-        this.portals,
-        {
-          dim: session.fromDim,
-          x: session.fromAnchor.x,
-          y: session.fromAnchor.y,
-          z: session.fromAnchor.z,
-        }
-      );
+      if (session.toDim === 'end') {
+        this.world.pregenerateAround(END_ARRIVAL_SPAWN, Math.min(2, this.getRenderDistance()));
+        result = {
+          portal: {
+            id: 'end:spawn',
+            dim: 'end',
+            x: Math.floor(END_ARRIVAL_SPAWN.x),
+            y: Math.floor(END_ARRIVAL_SPAWN.y),
+            z: Math.floor(END_ARRIVAL_SPAWN.z),
+            axis: 'x',
+          },
+          spawnPos: { x: END_ARRIVAL_SPAWN.x, y: END_ARRIVAL_SPAWN.y, z: END_ARRIVAL_SPAWN.z },
+          created: false,
+        };
+      } else if (session.fromDim === 'end' && session.toDim === 'overworld') {
+        const retTarget = this.spawnOverride
+          ? new THREE.Vector3(this.spawnOverride.x, this.spawnOverride.y, this.spawnOverride.z)
+          : this.world.getSpawnPosition();
+        this.world.pregenerateAround(retTarget, Math.min(2, this.getRenderDistance()));
+        const safe = this.spawnOverride
+          ? (() => {
+              const sy = this.world.findSafeStandingY(retTarget.x, retTarget.z, retTarget.y);
+              return sy !== null
+                ? new THREE.Vector3(retTarget.x, sy, retTarget.z)
+                : this.world.findSafeSpawnPosition(retTarget.x, retTarget.z);
+            })()
+          : this.world.findSafeSpawnPosition(retTarget.x, retTarget.z);
+        result = {
+          portal: {
+            id: `overworld:${Math.floor(safe.x)},${Math.floor(safe.y)},${Math.floor(safe.z)}`,
+            dim: 'overworld',
+            x: Math.floor(safe.x),
+            y: Math.floor(safe.y),
+            z: Math.floor(safe.z),
+            axis: 'x',
+          },
+          spawnPos: { x: safe.x, y: safe.y, z: safe.z },
+          created: false,
+        };
+      } else {
+        this.world.pregenerateAround(
+          new THREE.Vector3(session.destScaled.x, 48, session.destScaled.z),
+          Math.min(2, this.getRenderDistance())
+        );
+        result = findOrCreateReturnPortal(
+          this.world,
+          session.toDim,
+          session.destScaled.x,
+          session.destScaled.z,
+          session.fromAnchor.axis,
+          this.portals,
+          {
+            dim: session.fromDim,
+            x: session.fromAnchor.x,
+            y: session.fromAnchor.y,
+            z: session.fromAnchor.z,
+          }
+        );
+      }
     }
 
     session.scene.dispose();
@@ -1814,6 +2171,13 @@ export class BlockverseEngine {
         stations: [],
         voidState: createDefaultVoidState(),
       },
+      end: {
+        modifiedBlocks: [],
+        chests: [],
+        furnaces: [],
+        stations: [],
+        endState: createDefaultEndState(finalSeed),
+      },
     };
     this.gravityUpQuat.identity();
     this.voidGravityElapsed = 0;
@@ -1933,17 +2297,41 @@ export class BlockverseEngine {
             }
           : createDefaultVoidState(),
       },
+      end: {
+        modifiedBlocks: Array.isArray(save.end?.modifiedBlocks)
+          ? save.end!.modifiedBlocks
+          : [],
+        chests: Array.isArray(save.end?.chests) ? save.end!.chests : [],
+        furnaces: Array.isArray(save.end?.furnaces) ? save.end!.furnaces : [],
+        stations: Array.isArray(save.end?.stations) ? save.end!.stations : [],
+        endState: save.end?.endState
+          ? {
+              portalFrames: Array.isArray(save.end.endState.portalFrames)
+                ? save.end.endState.portalFrames
+                : createDefaultEndState(save.seed).portalFrames,
+              endPortalActivated: Boolean(save.end.endState.endPortalActivated),
+              activePortalKey: save.end.endState.activePortalKey ?? null,
+              dragonDefeated: Boolean(save.end.endState.dragonDefeated),
+              destroyedCrystals: Array.isArray(save.end.endState.destroyedCrystals)
+                ? [...save.end.endState.destroyedCrystals]
+                : [],
+              dragonEggCollected: Boolean(save.end.endState.dragonEggCollected),
+            }
+          : createDefaultEndState(save.seed),
+      },
     };
     this.gravityUpQuat.identity();
     this.voidGravityElapsed = 0;
     this.voidOuterLockedWarn = false;
     this.portals = Array.isArray(save.portals) ? [...save.portals] : [];
     const savedDim: DimensionId =
-      save.dimension === 'void'
-        ? 'void'
-        : save.dimension === 'inferno'
-          ? 'inferno'
-          : 'overworld';
+      save.dimension === 'end'
+        ? 'end'
+        : save.dimension === 'void'
+          ? 'void'
+          : save.dimension === 'inferno'
+            ? 'inferno'
+            : 'overworld';
     this.resetSceneEntities(
       save.seed,
       this.dimensionData[savedDim].modifiedBlocks,
@@ -2163,6 +2551,13 @@ export class BlockverseEngine {
         stations: this.dimensionData.void.stations,
         voidState: this.getVoidState(),
       },
+      end: {
+        modifiedBlocks: this.dimensionData.end.modifiedBlocks,
+        chests: this.dimensionData.end.chests,
+        furnaces: this.dimensionData.end.furnaces,
+        stations: this.dimensionData.end.stations,
+        endState: this.getEndState(this.world.seed),
+      },
       portals: this.portals.map((p) => ({ ...p })),
     };
     const res = saveWorldById(data);
@@ -2234,7 +2629,7 @@ export class BlockverseEngine {
 
   public respawnPlayer() {
     let dest: THREE.Vector3;
-    if (this.activeDimension === 'inferno' && !this.spawnOverride) {
+    if ((this.activeDimension === 'inferno' || this.activeDimension === 'end') && !this.spawnOverride) {
       this.snapshotActiveDimension();
       const ow = this.dimensionData.overworld;
       this.resetSceneEntities(this.world.seed, ow.modifiedBlocks, 'overworld');
@@ -3292,6 +3687,31 @@ export class BlockverseEngine {
   private tryAttackCreature(range = 4.2, overrideDmg?: number): boolean {
     if (this.attackCooldown > 0 && overrideDmg === undefined) return false;
     this.camera.getWorldDirection(_lookDir);
+
+    // Check End Crystals and Ender Dragon first when inside The End
+    if (this.activeDimension === 'end' && this.endBoss && !this.endBoss.defeated) {
+      const heldSlot = this.inventory[this.selectedHotbar];
+      const held = getItemDef(heldSlot?.item ?? null);
+      const strengthBonus = this.hasEffect('strength') ? 5 : 0;
+      const dmg = (overrideDmg ?? held?.attackDamage ?? 2) + strengthBonus;
+      if (this.endBoss.tryDestroyCrystal(this.camera.position, _lookDir, Math.max(range, 5.2))) {
+        this.attackCooldown = 0.32;
+        this.swingProgress = 1;
+        this.sound.playAttack();
+        return true;
+      }
+      if (this.endBoss.tryDamageDragon(this.camera.position, _lookDir, Math.max(range, 6.2), dmg)) {
+        this.attackCooldown = 0.36;
+        this.swingProgress = 1;
+        this.sound.playAttack();
+        if (overrideDmg === undefined) {
+          this.sound.playSwordHit();
+          this.damageEquippedTool(this.selectedHotbar, 1);
+        }
+        return true;
+      }
+    }
+
     const cHit = this.creatures.raycastCreature(this.camera.position, _lookDir, range);
     if (!cHit) return false;
 
@@ -3370,7 +3790,37 @@ export class BlockverseEngine {
           if (slot.count <= 0) this.inventory[this.selectedHotbar] = emptySlot();
         }
         this.sound.playJump();
-        this.showToast('Teleported via Void Pearl');
+        this.showToast('Teleported via Ender Pearl');
+        return true;
+      }
+
+      case 'eye_of_ender': {
+        if (this.activeDimension !== 'overworld') {
+          this.showToast('Eyes of Ender only track Strongholds in the Overworld');
+          return false;
+        }
+        if (!this.eyeOfEnder) {
+          this.eyeOfEnder = new EyeOfEnderManager(this.scene);
+        }
+        const launchOrigin = this.camera.position.clone().addScaledVector(_lookDir, 0.8);
+        const launched = this.eyeOfEnder.launchTowardStronghold(this.world.seed, launchOrigin);
+        if (shouldConsumeItem(this.gameMode)) {
+          slot.count -= 1;
+          if (slot.count <= 0) this.inventory[this.selectedHotbar] = emptySlot();
+        }
+        this.sound.playEyeThrow();
+        if (this.mpActive) {
+          this.mpHooks?.onEndEyeThrow?.(
+            { x: launchOrigin.x, y: launchOrigin.y, z: launchOrigin.z },
+            { x: launched.dir.x, y: launched.dir.y, z: launched.dir.z },
+            launched.willBreak
+          );
+        }
+        this.showToast(
+          launched.dist < 18
+            ? 'Stronghold End Portal is directly below!'
+            : `Eye flies toward Stronghold (~${Math.round(launched.dist)}m)`
+        );
         return true;
       }
 
@@ -3701,6 +4151,83 @@ export class BlockverseEngine {
 
     const slot = this.inventory[this.selectedHotbar];
     const def = getItemDef(slot?.item ?? null);
+
+    // 1b. End Portal Frame socketing (works for both Stronghold & Creative player-built 3x3 portals)
+    if (hit && hit.blockType === BlockType.END_PORTAL_FRAME) {
+      const fKey = endFrameKey(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z);
+      const found = findStrongholdByFrame(
+        this.world.seed,
+        hit.blockPos.x,
+        hit.blockPos.y,
+        hit.blockPos.z
+      );
+      const frameMap = this.getEndFrameMap();
+      const existing = frameMap.get(fKey);
+      const facing: EndFrameFacing = existing?.facing ?? found?.slot.facing ?? facingFromLookDirection(_lookDir.x, _lookDir.z);
+
+      if (existing?.hasEye) {
+        this.placeCooldown = 0.2;
+        this.showToast('This End Portal Frame already holds an Eye of Ender');
+        return;
+      }
+      if (slot?.item === 'eye_of_ender' && slot.count > 0) {
+        this.setEndFrameMeta(fKey, { facing, hasEye: true });
+        if (shouldConsumeItem(this.gameMode)) {
+          slot.count -= 1;
+          if (slot.count <= 0) this.inventory[this.selectedHotbar] = emptySlot();
+        }
+        this.endFrameSyncAccum = 1; // force instant visual refresh
+        const newMap = this.getEndFrameMap();
+        const ringCheck = findValidPortalRingAtFrame(
+          hit.blockPos.x,
+          hit.blockPos.y,
+          hit.blockPos.z,
+          (x, y, z) => this.world.getBlock(x, y, z),
+          newMap
+        );
+        const strongholdCheck = found
+          ? validateStrongholdPortalReady(
+              found.site,
+              (x, y, z) => this.world.getBlock(x, y, z),
+              newMap
+            )
+          : null;
+        const ready = ringCheck.ready || Boolean(strongholdCheck?.ready);
+        const targetCenter = ringCheck.ready
+          ? { x: ringCheck.centerX, y: ringCheck.centerY, z: ringCheck.centerZ }
+          : found
+            ? { x: found.site.centerX, y: found.site.centerY, z: found.site.centerZ }
+            : null;
+        const filledCount = Math.max(ringCheck.filledCount, strongholdCheck?.filledCount ?? 0, 1);
+        this.sound.playEndFrameFill(filledCount);
+        this.spawnColorBurst(
+          new THREE.Vector3(hit.blockPos.x + 0.5, hit.blockPos.y + 0.95, hit.blockPos.z + 0.5),
+          '#2dd4bf',
+          10,
+          3.8
+        );
+        if (this.mpActive) {
+          this.mpHooks?.onEndFrameFill?.(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, facing);
+        }
+        if (ready && targetCenter) {
+          this.activatePortalAt(targetCenter.x, targetCenter.y, targetCenter.z);
+        } else {
+          this.showToast(`Inserted Eye of Ender (${filledCount}/12)`);
+          if (!this.mpActive) this.saveNow(false);
+        }
+        this.placeCooldown = 0.24;
+        this.swingProgress = 1;
+        this.updateHeldVisual();
+        this.emitHud();
+        return;
+      } else if (def?.blockType !== BlockType.END_PORTAL_FRAME || this.gameMode !== 'creative') {
+        this.placeCooldown = 0.24;
+        this.showToast('Insert an Eye of Ender into this frame');
+        return;
+      }
+      // In Creative mode while holding another End Portal Frame, allow placing directly against it!
+    }
+
     if (!slot || !def || slot.count <= 0) return;
 
     // 2. Eat food or drink potion
@@ -3722,8 +4249,12 @@ export class BlockverseEngine {
       return;
     }
 
-    // 4. Place block on targeted face
+    // 4. Place block on targeted face (End Portal Frame placement restricted strictly to Creative mode)
     if (!def.isBlock || def.blockType === undefined || !hit) return;
+    if (def.blockType === BlockType.END_PORTAL_FRAME && this.gameMode !== 'creative') {
+      this.showToast('End Portal Frames can only be placed in Creative mode');
+      return;
+    }
 
     const px = hit.blockPos.x + hit.normal.x;
     const py = hit.blockPos.y + hit.normal.y;
@@ -3746,6 +4277,11 @@ export class BlockverseEngine {
         this.playerPlacedChests.add(posKey);
       } else if (def.blockType === BlockType.FURNACE && !this.furnaces.has(posKey)) {
         this.furnaces.set(posKey, createEmptyFurnaceState());
+      } else if (def.blockType === BlockType.END_PORTAL_FRAME) {
+        // Minecraft-style: newly placed End Portal Frame faces back toward the player
+        const facing = facingFromLookDirection(_lookDir.x, _lookDir.z);
+        this.setEndFrameMeta(posKey, { facing, hasEye: false });
+        this.endFrameSyncAccum = 1;
       }
 
       if (shouldConsumeItem(this.gameMode)) {
@@ -4508,12 +5044,19 @@ export class BlockverseEngine {
       }
     }
 
-    // Only treat truly falling below bedrock (y < -1) as void — or abyss threshold inside THE VOID
-    const fallHazardY = this.activeDimension === 'void' ? VOID_FALL_HAZARD_Y : -1;
+    // Only treat truly falling below bedrock (y < -1) as void — or abyss thresholds in Void / End
+    const fallHazardY =
+      this.activeDimension === 'void'
+        ? VOID_FALL_HAZARD_Y
+        : this.activeDimension === 'end'
+          ? END_FALL_HAZARD_Y
+          : -1;
     if (this.playerPos.y < fallHazardY) {
       if (this.gameMode === 'creative') {
         if (this.activeDimension === 'void') {
           this.playerPos.copy(VOID_MAIN_SPAWN);
+        } else if (this.activeDimension === 'end') {
+          this.playerPos.copy(END_ARRIVAL_SPAWN);
         } else {
           const surfaceY = this.world.getSurfaceY(
             Math.floor(this.playerPos.x),
@@ -4593,7 +5136,13 @@ export class BlockverseEngine {
       this.portalCharge = Math.min(1, this.portalCharge + dt / 0.35);
       if (this.portalCharge >= 1) {
         const targetDim: DimensionId =
-          this.activeDimension === 'overworld' ? 'inferno' : 'overworld';
+          portalHit.kind === 'end'
+            ? this.activeDimension === 'end'
+              ? 'overworld'
+              : 'end'
+            : this.activeDimension === 'overworld'
+              ? 'inferno'
+              : 'overworld';
         this.startDimensionalTravel(targetDim, portalHit);
         return;
       }
@@ -4780,7 +5329,14 @@ export class BlockverseEngine {
             brokenType,
             this.activeDimension
           );
+          if (brokenType === BlockType.END_PORTAL_FRAME) {
+            this.deleteEndFrameMeta(posKey);
+            this.endFrameSyncAccum = 1;
+          }
           this.breakPortalIfConnected(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, brokenType);
+          if (brokenType === BlockType.END_PORTAL_FRAME) {
+            this.deactivateBrokenEndPortal(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z);
+          }
           this.spawnBlockDebris(hit.blockPos, brokenType);
           this.sound.playBreak(def.soundGroup);
           this.swingProgress = 1;
@@ -4875,6 +5431,18 @@ export class BlockverseEngine {
           brokenType,
           this.activeDimension
         );
+        if (brokenType === BlockType.DRAGON_EGG) {
+          const es = this.getEndState(this.world.seed);
+          es.dragonEggCollected = true;
+          this.dimensionData.end.endState = es;
+          this.showToast('Collected the Dragon Egg trophy!');
+        }
+        if (brokenType === BlockType.DRAGON_EGG) {
+          const es = this.getEndState(this.world.seed);
+          es.dragonEggCollected = true;
+          this.dimensionData.end.endState = es;
+          this.showToast('Collected the Dragon Egg trophy!');
+        }
         this.breakPortalIfConnected(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, brokenType);
         this.spawnBlockDebris(hit.blockPos, brokenType);
         this.sound.playBreak(def.soundGroup);
@@ -5094,6 +5662,7 @@ export class BlockverseEngine {
       unstableCountdown:
         this.activeDimension === 'void' ? this.gravitySample.unstableCountdown : undefined,
       voidOuterLockedWarn: this.activeDimension === 'void' ? this.voidOuterLockedWarn : false,
+      endBoss: this.activeDimension === 'end' ? this.endBoss?.getSnapshot() ?? null : null,
       toastMessage: this.toastMessage,
     });
   }
@@ -5391,6 +5960,53 @@ export class BlockverseEngine {
         playerWearsGold,
         lookDir
       );
+
+      // Update Ender Dragon boss, End Crystals, healing beam & flying Eyes of Ender
+      if (this.activeDimension === 'end' && this.endBoss) {
+        this.endBoss.update(dt, this.playerPos, this.endBossAuthority);
+        if (this.mpActive && this.endBossAuthority && !this.endBoss.defeated) {
+          this.endBossMpSyncAccum += dt;
+          if (this.endBossMpSyncAccum >= 0.2) {
+            this.endBossMpSyncAccum = 0;
+            const p = this.endBoss.getDragonPosition();
+            this.mpHooks?.onEndDragonHit?.(
+              this.endBoss.hp,
+              this.endBoss.phase,
+              { x: p.x, y: p.y, z: p.z },
+              0
+            );
+          }
+        }
+      }
+      if (this.eyeOfEnder) {
+        this.eyeOfEnder.update(
+          dt,
+          this.camera.quaternion,
+          (pos, color, count, speed) => this.spawnColorBurst(pos, color, count, speed),
+          () => {
+            this.sound.playEyeShatter();
+            this.showToast('The Eye of Ender shattered!');
+          }
+        );
+        const pickedEyes = this.eyeOfEnder.collectDroppedNear(this.playerPos, 2.8);
+        if (pickedEyes > 0) {
+          this.returnSlotToPlayer(createItemSlot('eye_of_ender', pickedEyes));
+          this.sound.playCraft();
+          this.showToast(`Recovered Eye of Ender (×${pickedEyes})`);
+          this.emitHud();
+        }
+      }
+      if (this.endFrameVisuals) {
+        this.endFrameSyncAccum += dt;
+        if (this.endFrameSyncAccum >= 0.45) {
+          this.endFrameSyncAccum = 0;
+          this.endFrameVisuals.sync(
+            true,
+            this.getEndFrameMap(),
+            (x, y, z) => this.world.getBlock(x, y, z)
+          );
+        }
+      }
 
       const px = Math.floor(this.camera.position.x);
       const py = Math.floor(this.camera.position.y);
@@ -5848,6 +6464,12 @@ export class BlockverseEngine {
     this.sharedDropGeo.dispose();
     this.world?.dispose();
     this.creatures?.dispose();
+    this.endBoss?.dispose();
+    this.endBoss = null;
+    this.eyeOfEnder?.dispose();
+    this.eyeOfEnder = null;
+    this.endFrameVisuals?.dispose();
+    this.endFrameVisuals = null;
     this.env?.dispose();
     if (this.travelSession) {
       try {
@@ -6718,6 +7340,12 @@ export class BlockverseEngine {
       ) => void;
       onPortalEnter?: (toDim: DimensionId, x: number, y: number, z: number) => void;
       onPortalRegister?: (portal: PortalLinkRecord) => void;
+      onEndFrameFill?: (wx: number, wy: number, wz: number, facing: EndFrameFacing) => void;
+      onEndPortalLit?: (portalKey: string, centerX: number, centerY: number, centerZ: number) => void;
+      onEndCrystalBreak?: (index: number) => void;
+      onEndDragonHit?: (hp: number, phase: DragonPhase, pos: { x: number; y: number; z: number }, yaw: number) => void;
+      onEndDragonDefeat?: () => void;
+      onEndEyeThrow?: (origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, willBreak: boolean) => void;
     } | null
   ) {
     this.mpHooks = hooks;
@@ -6764,15 +7392,19 @@ export class BlockverseEngine {
     meta?: {
       dimension?: DimensionId;
       infernoEdits?: Record<string, number>;
+      voidEdits?: Record<string, number>;
+      endEdits?: Record<string, number>;
       portals?: PortalLinkRecord[];
     }
   ) {
     const dim: DimensionId =
-      meta?.dimension === 'void'
-        ? 'void'
-        : meta?.dimension === 'inferno'
-          ? 'inferno'
-          : 'overworld';
+      meta?.dimension === 'end'
+        ? 'end'
+        : meta?.dimension === 'void'
+          ? 'void'
+          : meta?.dimension === 'inferno'
+            ? 'inferno'
+            : 'overworld';
     if (Array.isArray(meta?.portals)) {
       for (const p of meta!.portals) {
         this.upsertPortalRecord(p);
@@ -6784,6 +7416,20 @@ export class BlockverseEngine {
         merged.set(k, v);
       }
       this.dimensionData.inferno.modifiedBlocks = Array.from(merged.entries());
+    }
+    if (meta?.voidEdits) {
+      const merged = new Map<string, number>(this.dimensionData.void.modifiedBlocks);
+      for (const [k, v] of Object.entries(meta.voidEdits)) {
+        merged.set(k, v);
+      }
+      this.dimensionData.void.modifiedBlocks = Array.from(merged.entries());
+    }
+    if (meta?.endEdits) {
+      const merged = new Map<string, number>(this.dimensionData.end.modifiedBlocks);
+      for (const [k, v] of Object.entries(meta.endEdits)) {
+        merged.set(k, v);
+      }
+      this.dimensionData.end.modifiedBlocks = Array.from(merged.entries());
     }
     if (dim === this.activeDimension) {
       for (const [key, blockId] of Object.entries(edits)) {
@@ -6821,6 +7467,81 @@ export class BlockverseEngine {
       map.set(key, blockId);
       bucket.modifiedBlocks = Array.from(map.entries());
     }
+  }
+
+  public setEndBossAuthority(isAuthority: boolean) {
+    this.endBossAuthority = isAuthority;
+  }
+
+  public applyRemoteEndFrameFill(wx: number, wy: number, wz: number, facing: EndFrameFacing) {
+    const key = endFrameKey(wx, wy, wz);
+    this.setEndFrameMeta(key, { facing, hasEye: true });
+    this.endFrameSyncAccum = 1;
+  }
+
+  public applyRemoteEndPortalLit(portalKey: string, centerX: number, centerY: number, centerZ: number) {
+    const es = this.getEndState(this.world?.seed);
+    es.endPortalActivated = true;
+    es.activePortalKey = portalKey;
+    this.dimensionData.end.endState = es;
+    if (this.activeDimension === 'overworld') {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          this.world.setBlock(centerX + dx, centerY, centerZ + dz, BlockType.END_PORTAL);
+        }
+      }
+      this.sound.playEndPortalActivate();
+      this.showToast('A teammate activated the End Portal!');
+    }
+  }
+
+  public applyRemoteEndState(state: {
+    hp?: number;
+    phase?: DragonPhase;
+    defeated?: boolean;
+    destroyedCrystals?: number[];
+    pos?: { x: number; y: number; z: number };
+    yaw?: number;
+    dragonEggCollected?: boolean;
+    portalFrames?: Array<[string, EndPortalFrameMeta]>;
+    endPortalActivated?: boolean;
+    activePortalKey?: string | null;
+  }) {
+    const es = this.getEndState(this.world?.seed);
+    if (Array.isArray(state.portalFrames)) es.portalFrames = state.portalFrames;
+    if (typeof state.endPortalActivated === 'boolean') es.endPortalActivated = state.endPortalActivated;
+    if (state.activePortalKey !== undefined) es.activePortalKey = state.activePortalKey;
+    if (Array.isArray(state.destroyedCrystals)) es.destroyedCrystals = [...state.destroyedCrystals];
+    if (typeof state.dragonEggCollected === 'boolean') es.dragonEggCollected = state.dragonEggCollected;
+    if (state.defeated) es.dragonDefeated = true;
+    this.dimensionData.end.endState = es;
+    this.endFrameSyncAccum = 1;
+    if (this.activeDimension === 'end') {
+      if (state.defeated) {
+        this.world.setExitPortalOpen(true);
+        for (const blk of getExitPortalBlocks()) {
+          this.world.setBlock(blk.x, blk.y, blk.z, BlockType.END_PORTAL);
+        }
+      }
+      this.endBoss?.applyServerState(state);
+      this.emitHud();
+    }
+  }
+
+  public applyRemoteEyeThrow(
+    origin: { x: number; y: number; z: number },
+    dir: { x: number; y: number; z: number },
+    willBreak: boolean
+  ) {
+    if (this.activeDimension !== 'overworld') return;
+    if (!this.eyeOfEnder) {
+      this.eyeOfEnder = new EyeOfEnderManager(this.scene);
+    }
+    this.eyeOfEnder.spawnFromDirection(
+      new THREE.Vector3(origin.x, origin.y, origin.z),
+      new THREE.Vector3(dir.x, dir.y, dir.z),
+      willBreak
+    );
   }
 
   public applyServerPositionCorrection(x: number, y: number, z: number) {
