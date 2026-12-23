@@ -183,6 +183,10 @@ export class VoxelWorld {
 
   private chunks = new Map<string, Chunk>();
   private modifiedBlocks = new Map<string, BlockType>();
+  private modifiedByChunk = new Map<
+    string,
+    Array<{ lx: number; wy: number; lz: number; type: BlockType }>
+  >();
   private torchPositions = new Map<string, THREE.Vector3>();
 
   public readonly group = new THREE.Group();
@@ -542,12 +546,38 @@ export class VoxelWorld {
       for (const [k, v] of initialModified) {
         const bt = v as BlockType;
         this.modifiedBlocks.set(k, bt);
+        const parts = k.split(',');
+        const x = Number(parts[0]);
+        const y = Number(parts[1]);
+        const z = Number(parts[2]);
+        this.indexModifiedBlock(x, y, z, bt);
         if (BLOCK_DEFS[bt]?.lightEmit) {
-          const [x, y, z] = k.split(',').map(Number);
           this.torchPositions.set(k, new THREE.Vector3(x + 0.5, y + 0.75, z + 0.5));
         }
       }
     }
+  }
+
+  private indexModifiedBlock(wx: number, wy: number, wz: number, type: BlockType) {
+    if (wy < 0 || wy >= CHUNK_HEIGHT) return;
+    const cx = Math.floor(wx / CHUNK_SIZE);
+    const cz = Math.floor(wz / CHUNK_SIZE);
+    const cKey = VoxelWorld.chunkKey(cx, cz);
+    const lx = ((wx % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    const lz = ((wz % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+    let bucket = this.modifiedByChunk.get(cKey);
+    if (!bucket) {
+      bucket = [];
+      this.modifiedByChunk.set(cKey, bucket);
+    }
+    for (let i = 0; i < bucket.length; i++) {
+      const entry = bucket[i];
+      if (entry.lx === lx && entry.wy === wy && entry.lz === lz) {
+        entry.type = type;
+        return;
+      }
+    }
+    bucket.push({ lx, wy, lz, type });
   }
 
   public setWaterTexture(tex: THREE.CanvasTexture) {
@@ -1658,25 +1688,20 @@ export class VoxelWorld {
       );
     }
 
-    // 3. Apply any player-modified blocks in this chunk (preserves old worlds & player builds!)
-    for (const [bKey, bVal] of this.modifiedBlocks.entries()) {
-      const parts = bKey.split(',');
-      const wx = Number(parts[0]);
-      const wy = Number(parts[1]);
-      const wz = Number(parts[2]);
-      const bcx = Math.floor(wx / CHUNK_SIZE);
-      const bcz = Math.floor(wz / CHUNK_SIZE);
-      if (bcx === cx && bcz === cz && wy >= 0 && wy < CHUNK_HEIGHT) {
-        const lx = ((wx % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
-        const lz = ((wz % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
-        blocks[VoxelWorld.index(lx, wy, lz)] = bVal;
+    // 3. Apply any player-modified blocks in this chunk via O(1) chunk bucket lookup
+    const cKey = VoxelWorld.chunkKey(cx, cz);
+    const chunkMods = this.modifiedByChunk.get(cKey);
+    if (chunkMods) {
+      for (let i = 0; i < chunkMods.length; i++) {
+        const m = chunkMods[i];
+        blocks[VoxelWorld.index(m.lx, m.wy, m.lz)] = m.type;
       }
     }
 
     return {
       cx,
       cz,
-      key: VoxelWorld.chunkKey(cx, cz),
+      key: cKey,
       blocks,
       opaqueMesh: null,
       waterMesh: null,
@@ -1722,6 +1747,7 @@ export class VoxelWorld {
 
     const bKey = VoxelWorld.blockKey(wx, wy, wz);
     this.modifiedBlocks.set(bKey, type);
+    this.indexModifiedBlock(wx, wy, wz, type);
 
     if (BLOCK_DEFS[type]?.lightEmit) {
       this.torchPositions.set(bKey, new THREE.Vector3(wx + 0.5, wy + 0.75, wz + 0.5));
@@ -1735,8 +1761,8 @@ export class VoxelWorld {
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === CHUNK_SIZE - 1) this.markDirty(cx, cz + 1);
 
-    // Rebuild immediately for responsive block breaking/placing
-    this.rebuildDirtyChunks(6);
+    // Rebuild edited chunk (plus border neighbors if touched) immediately for responsive breaks/places
+    this.rebuildDirtyChunks(3, cx, cz);
     return true;
   }
 
@@ -1778,6 +1804,59 @@ export class VoxelWorld {
     const baseX = chunk.cx * CHUNK_SIZE;
     const baseZ = chunk.cz * CHUNK_SIZE;
     const blocks = chunk.blocks;
+
+    // Cache 3x3 chunk block arrays once per rebuild (zero string allocs / Map lookups in inner loop)
+    const neighborBlocks: Array<Uint8Array | null> = new Array(9);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0) {
+          neighborBlocks[4] = blocks;
+        } else {
+          const nc = this.chunks.get(VoxelWorld.chunkKey(chunk.cx + dx, chunk.cz + dz));
+          neighborBlocks[(dz + 1) * 3 + (dx + 1)] = nc ? nc.blocks : null;
+        }
+      }
+    }
+
+    const sampleLocalBlock = (sx: number, sy: number, sz: number): BlockType => {
+      if (sy < 0 || sy >= CHUNK_HEIGHT) return BlockType.AIR;
+      let gx = 1;
+      let gz = 1;
+      if (sx < 0) {
+        gx = 0;
+        sx += CHUNK_SIZE;
+      } else if (sx >= CHUNK_SIZE) {
+        gx = 2;
+        sx -= CHUNK_SIZE;
+      }
+      if (sz < 0) {
+        gz = 0;
+        sz += CHUNK_SIZE;
+      } else if (sz >= CHUNK_SIZE) {
+        gz = 2;
+        sz -= CHUNK_SIZE;
+      }
+      const target = neighborBlocks[gz * 3 + gx];
+      if (!target) return BlockType.AIR;
+      return target[VoxelWorld.index(sx, sy, sz)] as BlockType;
+    };
+
+    const isLocalOpaqueOccluder = (sx: number, sy: number, sz: number): number => {
+      const b = sampleLocalBlock(sx, sy, sz);
+      return b !== BlockType.AIR && !isBlockTransparent(b) ? 1 : 0;
+    };
+
+    // Lazy per-column biome cache avoids up to 4x redundant noise samples per grass/leaf face
+    const colBiomes = new Array<BiomeType | undefined>(CHUNK_SIZE * CHUNK_SIZE);
+    const getColBiome = (lx: number, lz: number, wx: number, wz: number): BiomeType => {
+      const ci = lz * CHUNK_SIZE + lx;
+      let b = colBiomes[ci];
+      if (b === undefined) {
+        b = this.getBiomeAt(wx, wz);
+        colBiomes[ci] = b;
+      }
+      return b;
+    };
 
     let oVertCount = 0;
     let wVertCount = 0;
@@ -1950,11 +2029,11 @@ export class VoxelWorld {
 
           for (let f = 0; f < FACES.length; f++) {
             const face = FACES[f];
-            const nx = wx + face.dir[0];
+            const nlx = lx + face.dir[0];
             const ny = y + face.dir[1];
-            const nz = wz + face.dir[2];
+            const nlz = lz + face.dir[2];
 
-            const neighbor = this.getBlock(nx, ny, nz);
+            const neighbor = sampleLocalBlock(nlx, ny, nlz);
 
             if (isWater) {
               // Only render water faces next to AIR (or top face if above is not water)
@@ -2018,26 +2097,24 @@ export class VoxelWorld {
                 const su = face.uvs[c][0] === 0 ? -1 : 1;
                 const sv = face.uvs[c][1] === 0 ? -1 : 1;
 
-                const s1 = this.isOpaqueOccluder(
-                  nx + face.aoAxisU[0] * su,
+                const s1 = isLocalOpaqueOccluder(
+                  nlx + face.aoAxisU[0] * su,
                   ny + face.aoAxisU[1] * su,
-                  nz + face.aoAxisU[2] * su
-                ) ? 1 : 0;
-                const s2 = this.isOpaqueOccluder(
-                  nx + face.aoAxisV[0] * sv,
+                  nlz + face.aoAxisU[2] * su
+                );
+                const s2 = isLocalOpaqueOccluder(
+                  nlx + face.aoAxisV[0] * sv,
                   ny + face.aoAxisV[1] * sv,
-                  nz + face.aoAxisV[2] * sv
-                ) ? 1 : 0;
+                  nlz + face.aoAxisV[2] * sv
+                );
                 const cr =
                   s1 && s2
                     ? 1
-                    : this.isOpaqueOccluder(
-                        nx + face.aoAxisU[0] * su + face.aoAxisV[0] * sv,
+                    : isLocalOpaqueOccluder(
+                        nlx + face.aoAxisU[0] * su + face.aoAxisV[0] * sv,
                         ny + face.aoAxisU[1] * su + face.aoAxisV[1] * sv,
-                        nz + face.aoAxisU[2] * su + face.aoAxisV[2] * sv
-                      )
-                      ? 1
-                      : 0;
+                        nlz + face.aoAxisU[2] * su + face.aoAxisV[2] * sv
+                      );
 
                 const occ = s1 + s2 + cr; // 0..3
                 aoValues[c] = Math.max(0.32, 1 - occ * this.aoStrength);
@@ -2059,7 +2136,7 @@ export class VoxelWorld {
                   type === BlockType.PALM_LEAVES ||
                   type === BlockType.SWAMP_LEAVES
                 ) {
-                  const biomeDef = BIOME_DEFS[this.getBiomeAt(wx, wz)];
+                  const biomeDef = BIOME_DEFS[getColBiome(lx, lz, wx, wz)];
                   const tArr = type === BlockType.GRASS ? biomeDef.grassTint : biomeDef.foliageTint;
                   const variation = this.foliageDetail
                     ? Math.sin(wx * 0.37 + wz * 0.53) * 0.03
@@ -2215,7 +2292,8 @@ export class VoxelWorld {
     playerPos: THREE.Vector3,
     renderDistance: number,
     maxBuildsPerFrame = 2,
-    velocity?: THREE.Vector3
+    velocity?: THREE.Vector3,
+    frameBudgetMs?: number
   ) {
     const pcx = Math.floor(playerPos.x / CHUNK_SIZE);
     const pcz = Math.floor(playerPos.z / CHUNK_SIZE);
@@ -2248,10 +2326,12 @@ export class VoxelWorld {
     }
 
     const frameStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
-    const budgetMs = isMovingFast ? 6.0 : 8.5;
+    const budgetMs = frameBudgetMs ?? (isMovingFast ? 6.0 : 8.5);
 
     missingCoords.sort((a, b) => a.score - b.score);
-    const maxGenerate = isMovingFast ? Math.max(1, maxBuildsPerFrame) : Math.max(2, maxBuildsPerFrame + 1);
+    const maxGenerate = isMovingFast
+      ? Math.max(1, maxBuildsPerFrame)
+      : Math.max(1, maxBuildsPerFrame === 1 ? 1 : maxBuildsPerFrame + 1);
     for (let i = 0; i < Math.min(maxGenerate, missingCoords.length); i++) {
       if (i > 0 && typeof performance !== 'undefined' && performance.now() - frameStartMs >= budgetMs) {
         break;

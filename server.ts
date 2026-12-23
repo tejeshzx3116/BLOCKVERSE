@@ -82,6 +82,14 @@ async function startServer() {
     })
   );
 
+  // Preserve window.opener for Firebase signInWithPopup OAuth callbacks on desktop & Android Chrome
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api') && !req.path.startsWith('/matchmake')) {
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '1mb' }));
 
   // Health endpoint

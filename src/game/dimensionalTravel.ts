@@ -113,6 +113,7 @@ export interface TravelRenderFrameState {
   act: 1 | 2 | 3 | 4 | 5;
   symbolPulseIndex: number; // increments when passing key glowing text/glyph milestones
   enteredMaterialise: boolean;
+  thunderStrikeIndex?: number; // increments on each Cosmic Thunderfall strike (End only)
 }
 
 function makeTextTexture(
@@ -336,6 +337,28 @@ export class DimensionalTravelScene {
   private lastMilestone = 0;
   private triggeredMaterialise = false;
 
+  // Dedicated Cosmic Thunderfall system (only active when toDim === 'end')
+  private readonly isEndThunderfall: boolean;
+  private lightningLines: Array<{
+    line: THREE.LineSegments;
+    mat: THREE.LineBasicMaterial;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private lightningCoreLines: Array<{
+    line: THREE.LineSegments;
+    mat: THREE.LineBasicMaterial;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private thunderFlashLight: THREE.PointLight | null = null;
+  private thunderFlash = 0;
+  private thunderTimer = 0.2;
+  private thunderStrikeCount = 0;
+  private finalThunderTriggered = false;
+  private entryShockRing: THREE.Mesh | null = null;
+  private thunderMaxSegments = 0;
+
   constructor(
     toDim: DimensionId,
     appearance: PlayerAppearancePayload,
@@ -343,6 +366,7 @@ export class DimensionalTravelScene {
     quality: TravelQualityConfig
   ) {
     this.theme = TRAVEL_THEMES[toDim];
+    this.isEndThunderfall = toDim === 'end';
     this.camera = new THREE.PerspectiveCamera(62, Math.max(0.5, aspect), 0.2, 620);
 
     const density =
@@ -752,7 +776,7 @@ export class DimensionalTravelScene {
           toDim === 'overworld'
             ? 'RETURNING HOME'
             : toDim === 'end'
-              ? 'THE DRAGON AWAITS'
+              ? 'THE ENDER GUARDIAN AWAITS'
               : toDim === 'void'
                 ? 'ABYSS AWAKENS'
                 : 'REALITY CONVERGING',
@@ -853,6 +877,169 @@ export class DimensionalTravelScene {
       this.disposables.push(sGeo, sMat);
     }
     this.scene.add(this.riftGroup);
+
+    // 14. Dedicated Cosmic Thunderfall 3D lightning rig (exclusively for End travel)
+    if (this.isEndThunderfall) {
+      const boltPoolCount = quality.intensity === 'reduced' || quality.isSoftwareGl ? 3 : quality.graphics === 'low' ? 4 : 6;
+      this.thunderMaxSegments = quality.intensity === 'reduced' || quality.isSoftwareGl ? 18 : 30;
+      this.thunderFlashLight = new THREE.PointLight('#e9d5ff', 0, 120, 1.2);
+      this.thunderFlashLight.position.set(0, 14, -18);
+      this.scene.add(this.thunderFlashLight);
+
+      for (let i = 0; i < boltPoolCount; i++) {
+        const posArr = new Float32Array(this.thunderMaxSegments * 2 * 3);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        geo.setDrawRange(0, 0);
+        const mat = new THREE.LineBasicMaterial({
+          color: new THREE.Color('#a855f7'),
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const line = new THREE.LineSegments(geo, mat);
+        line.frustumCulled = false;
+        this.scene.add(line);
+        this.lightningLines.push({ line, mat, life: 0, maxLife: 0.28 });
+        this.disposables.push(geo, mat);
+
+        const coreArr = new Float32Array(this.thunderMaxSegments * 2 * 3);
+        const coreGeo = new THREE.BufferGeometry();
+        coreGeo.setAttribute('position', new THREE.BufferAttribute(coreArr, 3));
+        coreGeo.setDrawRange(0, 0);
+        const coreMat = new THREE.LineBasicMaterial({
+          color: new THREE.Color('#faf5ff'),
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const coreLine = new THREE.LineSegments(coreGeo, coreMat);
+        coreLine.frustumCulled = false;
+        this.scene.add(coreLine);
+        this.lightningCoreLines.push({ line: coreLine, mat: coreMat, life: 0, maxLife: 0.18 });
+        this.disposables.push(coreGeo, coreMat);
+      }
+
+      // Violet shockwave ring burst radiating around the player on End portal entry
+      const entryGeo = new THREE.TorusGeometry(2.6, 0.28, 10, 48);
+      const entryMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#c084fc'),
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.entryShockRing = new THREE.Mesh(entryGeo, entryMat);
+      this.entryShockRing.position.set(0, 0, -2.5);
+      this.scene.add(this.entryShockRing);
+      this.disposables.push(entryGeo, entryMat);
+
+      // Fire an opening thunderbolt immediately on frame 1
+      this.spawnCosmicBolt(0, 1.0);
+    }
+  }
+
+  private spawnCosmicBolt(slotIndex: number, intensity: number) {
+    if (!this.isEndThunderfall || this.lightningLines.length === 0) return;
+    const idx = slotIndex % this.lightningLines.length;
+    const outer = this.lightningLines[idx];
+    const core = this.lightningCoreLines[idx];
+    const outerAttr = outer.line.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const coreAttr = core.line.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const outerArr = outerAttr.array as Float32Array;
+    const coreArr = coreAttr.array as Float32Array;
+
+    const side = Math.random() > 0.5 ? 1 : -1;
+    let x = side * (4 + Math.random() * 14);
+    let y = 18 + Math.random() * 12;
+    let z = -12 - Math.random() * 48;
+
+    const mainSteps = Math.max(8, Math.floor(this.thunderMaxSegments * 0.55));
+    let seg = 0;
+
+    const pushSeg = (
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      includeCore: boolean
+    ) => {
+      if (seg >= this.thunderMaxSegments) return;
+      const o = seg * 6;
+      outerArr[o] = x1;
+      outerArr[o + 1] = y1;
+      outerArr[o + 2] = z1;
+      outerArr[o + 3] = x2;
+      outerArr[o + 4] = y2;
+      outerArr[o + 5] = z2;
+      if (includeCore) {
+        coreArr[o] = x1;
+        coreArr[o + 1] = y1;
+        coreArr[o + 2] = z1;
+        coreArr[o + 3] = x2;
+        coreArr[o + 4] = y2;
+        coreArr[o + 5] = z2;
+      } else {
+        coreArr[o] = 0;
+        coreArr[o + 1] = 0;
+        coreArr[o + 2] = 0;
+        coreArr[o + 3] = 0;
+        coreArr[o + 4] = 0;
+        coreArr[o + 5] = 0;
+      }
+      seg++;
+    };
+
+    const stepY = -36 / mainSteps;
+    for (let s = 0; s < mainSteps && seg < this.thunderMaxSegments; s++) {
+      const nx = x + (Math.random() - 0.5) * 4.4 - side * 0.35;
+      const ny = y + stepY + (Math.random() - 0.5) * 1.2;
+      const nz = z + (Math.random() - 0.5) * 3.8;
+      pushSeg(x, y, z, nx, ny, nz, true);
+
+      // Branching forks off main bolt trunk
+      if (s > 1 && s < mainSteps - 2 && Math.random() < 0.45 && seg + 3 <= this.thunderMaxSegments) {
+        let bx = nx;
+        let by = ny;
+        let bz = nz;
+        const bSide = Math.random() > 0.5 ? 1 : -1;
+        const branchLen = 2 + Math.floor(Math.random() * 2);
+        for (let b = 0; b < branchLen && seg < this.thunderMaxSegments; b++) {
+          const nbx = bx + bSide * (1.8 + Math.random() * 2.6);
+          const nby = by - (1.8 + Math.random() * 2.2);
+          const nbz = bz + (Math.random() - 0.5) * 2.5;
+          pushSeg(bx, by, bz, nbx, nby, nbz, b === 0);
+          bx = nbx;
+          by = nby;
+          bz = nbz;
+        }
+      }
+
+      x = nx;
+      y = ny;
+      z = nz;
+    }
+
+    outer.line.geometry.setDrawRange(0, seg * 2);
+    core.line.geometry.setDrawRange(0, seg * 2);
+    outerAttr.needsUpdate = true;
+    coreAttr.needsUpdate = true;
+    outer.maxLife = 0.24 + intensity * 0.14;
+    outer.life = outer.maxLife;
+    core.maxLife = 0.14 + intensity * 0.08;
+    core.life = core.maxLife;
+    outer.mat.opacity = 0.95;
+    core.mat.opacity = 1.0;
+
+    if (this.thunderFlashLight) {
+      this.thunderFlashLight.position.set(x * 0.5, 10, Math.min(-6, z * 0.6));
+    }
+    this.thunderFlash = Math.min(1.4, this.thunderFlash + 0.72 * intensity);
+    this.thunderStrikeCount++;
   }
 
   public resize(aspect: number) {
@@ -956,6 +1143,12 @@ export class DimensionalTravelScene {
       camZ = 6.8 - ease * 4.4;
     }
     this.camera.position.set(camX, camY, camZ);
+    // Subtle controlled cosmic thunder shake (End travel only)
+    if (this.isEndThunderfall && this.thunderFlash > 0.05) {
+      const shakeAmp = Math.min(0.45, this.thunderFlash * 0.34);
+      this.camera.position.x += Math.sin(elapsed * 73.1) * shakeAmp;
+      this.camera.position.y += Math.cos(elapsed * 61.7) * shakeAmp * 0.8;
+    }
     // During Act I–III (including the brief front-angle hero pass in Act III), keep the hero cleanly framed.
     // Once Act IV opens the Reality Fracture ahead, blend gaze toward the emerging destination world (-Z).
     if (act <= 3) {
@@ -1075,6 +1268,54 @@ export class DimensionalTravelScene {
         riftOpen * (1 - wave) * 0.65;
     });
 
+    // Update Cosmic Thunderfall lightning strikes & illumination flashes (End only)
+    if (this.isEndThunderfall) {
+      // Entry shockwave ring expands quickly over first 1.2s
+      if (this.entryShockRing) {
+        const entryT = Math.min(1, p / 0.18);
+        this.entryShockRing.visible = entryT < 1;
+        this.entryShockRing.scale.setScalar(0.75 + entryT * 9.5);
+        this.entryShockRing.position.z = -2.5 + entryT * 14;
+        (this.entryShockRing.material as THREE.MeshBasicMaterial).opacity = (1 - entryT) * 0.86;
+      }
+
+      // Escalating lightning bolt cadence during acceleration & peak velocity
+      this.thunderTimer -= dt;
+      if (this.thunderTimer <= 0 && p < 0.86) {
+        this.spawnCosmicBolt(this.thunderStrikeCount, 0.72 + speed01 * 0.45);
+        this.thunderTimer = Math.max(0.28, 1.05 - speed01 * 0.62) + Math.random() * 0.32;
+      }
+      // Massive final arrival thunderstrike onto the End Sanctum platform
+      if (p >= 0.88 && !this.finalThunderTriggered) {
+        this.finalThunderTriggered = true;
+        this.spawnCosmicBolt(0, 1.45);
+        if (this.lightningLines.length > 1) {
+          this.spawnCosmicBolt(1, 1.25);
+        }
+        this.thunderFlash = 1.45;
+      }
+
+      this.thunderFlash = Math.max(0, this.thunderFlash - dt * 4.2);
+      if (this.thunderFlashLight) {
+        this.thunderFlashLight.intensity = this.thunderFlash * 18;
+      }
+
+      for (let i = 0; i < this.lightningLines.length; i++) {
+        const ol = this.lightningLines[i];
+        if (ol.life > 0) {
+          ol.life = Math.max(0, ol.life - dt);
+          ol.mat.opacity = (ol.life / ol.maxLife) * 0.92;
+          if (ol.life === 0) ol.line.geometry.setDrawRange(0, 0);
+        }
+        const cl = this.lightningCoreLines[i];
+        if (cl.life > 0) {
+          cl.life = Math.max(0, cl.life - dt);
+          cl.mat.opacity = cl.life / cl.maxLife;
+          if (cl.life === 0) cl.line.geometry.setDrawRange(0, 0);
+        }
+      }
+    }
+
     return {
       progress: p,
       speed01,
@@ -1085,6 +1326,7 @@ export class DimensionalTravelScene {
       act,
       symbolPulseIndex,
       enteredMaterialise,
+      thunderStrikeIndex: this.isEndThunderfall ? this.thunderStrikeCount : 0,
     };
   }
 

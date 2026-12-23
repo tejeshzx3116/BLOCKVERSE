@@ -1188,25 +1188,167 @@ export class SoundEngine {
     }, 180);
   }
 
-  public playDragonSound(kind: 'roar' | 'hit' | 'crystal_break' | 'death_start' | 'death_boom') {
-    if (kind === 'roar') {
-      if (!this.canPlay('dragon_roar', 900)) return;
-      this.playFormantVoice(118, 56, 0.85, 380, 0.22, 1.9);
-      this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.22, rate: 0.45, reverbSend: 0.5 });
-    } else if (kind === 'hit') {
-      if (!this.canPlay('dragon_hit', 140)) return;
-      this.playFormantVoice(240, 110, 0.22, 540, 0.16, 2.0);
-    } else if (kind === 'crystal_break') {
-      if (!this.canPlay('crystal_break', 120)) return;
-      this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.45, rate: 0.65, reverbSend: 0.4 });
-      this.playFormantVoice(720, 120, 0.48, 1240, 0.22, 2.2);
-    } else if (kind === 'death_start') {
-      this.playFormantVoice(140, 320, 1.8, 720, 0.24, 2.5);
-      this.playBuffer(this.foley.get('enchant'), { gain: 0.56, rate: 0.5, reverbSend: 0.65 });
-    } else if (kind === 'death_boom') {
-      if (!this.canPlay('dragon_boom', 120)) return;
-      this.playFormantVoice(180, 52, 0.36, 460, 0.2, 1.6);
+  public playGuardianSound(
+    kind:
+      | 'awaken'
+      | 'roar'
+      | 'step'
+      | 'wingbeat'
+      | 'charge'
+      | 'sphere_hit'
+      | 'sphere_shutdown'
+      | 'attack'
+      | 'hit'
+      | 'stagger'
+      | 'enrage'
+      | 'death_start'
+      | 'death_boom'
+  ) {
+    switch (kind) {
+      case 'awaken':
+        if (!this.canPlay('guardian_awaken', 1400)) return;
+        this.playFormantVoice(58, 34, 1.35, 260, 0.28, 2.2);
+        this.playCosmicThunderStrike(0.62);
+        break;
+      case 'roar':
+        if (!this.canPlay('guardian_roar', 900)) return;
+        this.playFormantVoice(92, 42, 0.95, 320, 0.26, 2.0);
+        this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.18, rate: 0.38, reverbSend: 0.55 });
+        break;
+      case 'step':
+        if (!this.canPlay('guardian_step', 420)) return;
+        this.playFormantVoice(68, 32, 0.22, 180, 0.19, 1.4);
+        break;
+      case 'wingbeat':
+        if (!this.canPlay('guardian_wing', 520)) return;
+        this.playFormantVoice(84, 48, 0.28, 280, 0.11, 1.8);
+        break;
+      case 'charge':
+        if (!this.canPlay('guardian_charge', 600)) return;
+        this.playFormantVoice(140, 420, 0.55, 860, 0.16, 2.4);
+        this.playBuffer(this.foley.get('enchant'), { gain: 0.28, rate: 0.62, reverbSend: 0.5 });
+        break;
+      case 'sphere_hit':
+        if (!this.canPlay('sphere_hit', 140)) return;
+        this.playFormantVoice(520, 280, 0.18, 1100, 0.16, 2.1);
+        break;
+      case 'sphere_shutdown':
+        if (!this.canPlay('sphere_shutdown', 160)) return;
+        this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.42, rate: 0.55, reverbSend: 0.5 });
+        this.playFormantVoice(680, 88, 0.62, 1380, 0.24, 2.4);
+        this.playCosmicThunderStrike(0.42);
+        break;
+      case 'attack':
+        if (!this.canPlay('guardian_attack', 380)) return;
+        this.playFormantVoice(165, 58, 0.38, 490, 0.22, 1.9);
+        this.playBuffer(this.foley.get('explode'), { gain: 0.26, rate: 0.72, reverbSend: 0.4 });
+        break;
+      case 'hit':
+        if (!this.canPlay('guardian_hit', 130)) return;
+        this.playFormantVoice(215, 92, 0.24, 490, 0.17, 2.0);
+        break;
+      case 'stagger':
+        if (!this.canPlay('guardian_stagger', 700)) return;
+        this.playFormantVoice(190, 62, 0.72, 420, 0.22, 2.2);
+        break;
+      case 'enrage':
+        if (!this.canPlay('guardian_enrage', 1100)) return;
+        this.playFormantVoice(82, 240, 0.85, 680, 0.25, 2.5);
+        this.playCosmicThunderStrike(0.7);
+        break;
+      case 'death_start':
+        this.playFormantVoice(110, 360, 2.1, 780, 0.26, 2.6);
+        this.playBuffer(this.foley.get('enchant'), { gain: 0.62, rate: 0.46, reverbSend: 0.7 });
+        this.playCosmicThunderStrike(0.75);
+        break;
+      case 'death_boom':
+        if (!this.canPlay('guardian_boom', 120)) return;
+        this.playFormantVoice(160, 44, 0.42, 440, 0.22, 1.7);
+        break;
     }
+  }
+
+  public playDragonSound(kind: 'roar' | 'hit' | 'crystal_break' | 'death_start' | 'death_boom') {
+    if (kind === 'crystal_break') {
+      this.playGuardianSound('sphere_shutdown');
+    } else {
+      this.playGuardianSound(kind);
+    }
+  }
+
+  public playCosmicThunderStrike(intensity = 1.0) {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const amp = Math.max(0.15, Math.min(1.25, intensity)) * gScale;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+
+    // 1. Sharp electrical crack transient (high-passed short noise burst)
+    const crackLen = Math.floor(ctx.sampleRate * 0.26);
+    const crackBuf = ctx.createBuffer(1, crackLen, ctx.sampleRate);
+    const crackData = crackBuf.getChannelData(0);
+    for (let i = 0; i < crackLen; i++) {
+      const env = Math.pow(1 - i / crackLen, 2.1);
+      crackData[i] = (Math.random() * 2 - 1) * env;
+    }
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = crackBuf;
+    const crackBp = ctx.createBiquadFilter();
+    crackBp.type = 'bandpass';
+    crackBp.frequency.setValueAtTime(1950, t0);
+    crackBp.frequency.exponentialRampToValueAtTime(420, t0 + 0.24);
+    crackBp.Q.value = 1.1;
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.38 * amp, t0);
+    crackGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.25);
+    crackSrc.connect(crackBp);
+    crackBp.connect(crackGain);
+    crackGain.connect(this.sfxGain);
+    crackSrc.start(t0);
+
+    // 2. Deep cosmic thunder rumble (low-passed rolling noise + sub drop)
+    const rumbleLen = Math.floor(ctx.sampleRate * 1.45);
+    const rumbleBuf = ctx.createBuffer(1, rumbleLen, ctx.sampleRate);
+    const rumbleData = rumbleBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < rumbleLen; i++) {
+      const white = Math.random() * 2 - 1;
+      last = (last + 0.045 * white) / 1.045;
+      const env = i < 900 ? i / 900 : Math.pow(1 - (i - 900) / (rumbleLen - 900), 1.45);
+      rumbleData[i] = last * 3.6 * env;
+    }
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = rumbleBuf;
+    const rumbleLp = ctx.createBiquadFilter();
+    rumbleLp.type = 'lowpass';
+    rumbleLp.frequency.setValueAtTime(240, t0);
+    rumbleLp.frequency.exponentialRampToValueAtTime(72, t0 + 1.35);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.45 * amp, t0);
+    rumbleGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.42);
+    rumbleSrc.connect(rumbleLp);
+    rumbleLp.connect(rumbleGain);
+    rumbleGain.connect(this.sfxGain);
+    if (this.reverbNode) {
+      const send = ctx.createGain();
+      send.gain.value = 0.42;
+      rumbleGain.connect(send);
+      send.connect(this.reverbNode);
+    }
+    rumbleSrc.start(t0);
+
+    // 3. Resonant violet sub-harmonic drop
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(92, t0);
+    sub.frequency.exponentialRampToValueAtTime(32, t0 + 0.65);
+    subGain.gain.setValueAtTime(0.24 * amp, t0);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72);
+    sub.connect(subGain);
+    subGain.connect(this.sfxGain);
+    sub.start(t0);
+    sub.stop(t0 + 0.75);
   }
 
   private cinematicVolume = 0.85;
@@ -1223,8 +1365,12 @@ export class SoundEngine {
   public playCinematicBuildup(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    if (toDim === 'end') {
+      // Cosmic Thunderfall entry shockwave & initial lightning burst
+      this.playCosmicThunderStrike(0.95);
+    }
     const t0 = this.ctx.currentTime;
-    const base = toDim === 'inferno' ? 62 : toDim === 'end' ? 54 : 78;
+    const base = toDim === 'inferno' ? 62 : toDim === 'end' ? 50 : 78;
     const oscA = this.ctx.createOscillator();
     const oscB = this.ctx.createOscillator();
     const filt = this.ctx.createBiquadFilter();
@@ -1403,6 +1549,9 @@ export class SoundEngine {
   public playCinematicArrival(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    if (toDim === 'end') {
+      this.playCosmicThunderStrike(1.15);
+    }
     const chord =
       toDim === 'inferno'
         ? [130.81, 196.0, 261.63, 392.0] // Warm resonant power chord

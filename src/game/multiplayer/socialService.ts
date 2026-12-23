@@ -1,8 +1,10 @@
 import {
-  signInWithPopup,
-  signOut,
+  getRedirectResult,
   onAuthStateChanged,
-  User,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
 } from 'firebase/auth';
 import {
   doc,
@@ -21,10 +23,13 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  authPopupRedirectResolver,
   db,
+  getAuthEnvironmentDiagnostics,
   googleProvider,
   handleFirestoreError,
   OperationType,
+  type AuthEnvironmentDiagnostics,
 } from '../../firebase';
 import {
   DEFAULT_WARDROBE,
@@ -98,27 +103,275 @@ export function pairIdFor(uidA: string, uidB: string): string {
   return [uidA, uidB].sort().join('_');
 }
 
-export function getMpBaseUrl(): string {
-  const envUrl = import.meta.env.VITE_MP_SERVER_URL as string | undefined;
-  if (envUrl && envUrl.trim().length > 0) {
-    return envUrl.trim().replace(/\/$/, '');
+export function normalizeHttpBaseUrl(raw: string | undefined | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname || parsed.hostname === 'null') return null;
+    return parsed.origin + (parsed.pathname && parsed.pathname !== '/' ? parsed.pathname.replace(/\/+$/, '') : '');
+  } catch {
+    return null;
   }
-  if (typeof window !== 'undefined') {
-    return window.location.origin;
+}
+
+export function getMpBaseUrl(): string {
+  const envUrl = normalizeHttpBaseUrl(import.meta.env.VITE_MP_SERVER_URL as string | undefined);
+  if (envUrl) return envUrl;
+  if (typeof window !== 'undefined' && window.location) {
+    const winOrigin = normalizeHttpBaseUrl(window.location.origin);
+    if (winOrigin) return winOrigin;
+    const winHref = normalizeHttpBaseUrl(window.location.href);
+    if (winHref) {
+      try {
+        return new URL(winHref).origin;
+      } catch {
+        // Fallback below
+      }
+    }
   }
   return 'http://localhost:3000';
+}
+
+const OAUTH_REDIRECT_PENDING_KEY = 'blockverse_oauth_redirect_pending_v1';
+let redirectCheckPromise: Promise<{
+  user: User | null;
+  wasRedirectFlow: boolean;
+  error: AuthFlowError | null;
+}> | null = null;
+
+export class AuthFlowError extends Error {
+  public readonly code: string;
+  public readonly canTryRedirect: boolean;
+  public readonly isCancellation: boolean;
+
+  constructor(
+    code: string,
+    message: string,
+    options: { canTryRedirect?: boolean; isCancellation?: boolean } = {}
+  ) {
+    super(message);
+    this.name = 'AuthFlowError';
+    this.code = code;
+    this.canTryRedirect = Boolean(options.canTryRedirect);
+    this.isCancellation = Boolean(options.isCancellation);
+  }
+}
+
+function setRedirectPendingFlag(pending: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pending) {
+      window.sessionStorage.setItem(OAUTH_REDIRECT_PENDING_KEY, String(Date.now()));
+    } else {
+      window.sessionStorage.removeItem(OAUTH_REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // sessionStorage unavailable (restricted iframe / privacy mode)
+  }
+}
+
+function hasRedirectPendingFlag(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(window.sessionStorage.getItem(OAUTH_REDIRECT_PENDING_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function mapAuthError(
+  err: unknown,
+  env: AuthEnvironmentDiagnostics = getAuthEnvironmentDiagnostics()
+): AuthFlowError {
+  if (err instanceof AuthFlowError) return err;
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const lower = rawMessage.toLowerCase();
+  const canRedirectSafely = !env.isIframe && env.sessionStorageAvailable;
+
+  if (code === 'auth/popup-closed-by-user') {
+    return new AuthFlowError(
+      code,
+      'Google sign-in window was closed before finishing. Tap "Continue with Google" to try again.',
+      { isCancellation: true }
+    );
+  }
+
+  if (code === 'auth/cancelled-popup-request') {
+    return new AuthFlowError(
+      code,
+      'Another sign-in attempt is already open. Please finish or close that window first.',
+      { isCancellation: true }
+    );
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return new AuthFlowError(
+      code,
+      canRedirectSafely
+        ? 'Your browser blocked the Google sign-in popup. Allow popups for this site, or use Redirect Sign-In below.'
+        : 'Your browser blocked the Google sign-in popup. Please allow popups for this site and tap "Continue with Google" again.',
+      { canTryRedirect: canRedirectSafely }
+    );
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    const host = env.hostname || 'this domain';
+    return new AuthFlowError(
+      code,
+      `Sign-in is not authorized for "${host}". Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
+    );
+  }
+
+  if (
+    code === 'auth/missing-initial-state' ||
+    lower.includes('missing initial state') ||
+    lower.includes('sessionstorage')
+  ) {
+    return new AuthFlowError(
+      code || 'auth/missing-initial-state',
+      env.isIframe
+        ? 'Browser storage partitioning prevented Google Sign-In from completing inside this embedded preview. Open BLOCKVERSE in its own browser tab (allowing popups and site cookies) and try again.'
+        : 'Browser storage was cleared or blocked during the Google Sign-In callback. Ensure cookies/site storage are allowed for this site, keep popups enabled, and try signing in again.'
+    );
+  }
+
+  if (
+    code === 'auth/web-storage-unsupported' ||
+    code === 'auth/operation-not-supported-in-this-environment'
+  ) {
+    return new AuthFlowError(
+      code,
+      env.isIframe
+        ? 'This embedded frame blocks the storage required for Google Sign-In. Open BLOCKVERSE in a regular Chrome tab to sign in.'
+        : 'Your browser settings are blocking required storage for sign-in. Enable cookies/storage (or exit Incognito restrictions) and retry.',
+      { canTryRedirect: canRedirectSafely && code === 'auth/operation-not-supported-in-this-environment' }
+    );
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return new AuthFlowError(
+      code,
+      'Network connection interrupted during sign-in. Check your internet connection and try again.'
+    );
+  }
+
+  return new AuthFlowError(
+    code || 'auth/unknown',
+    rawMessage || 'Google sign-in could not be completed. Please try again.'
+  );
 }
 
 export function subscribeAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
 }
 
+let activeGoogleSignIn: Promise<User> | null = null;
+let redirectLaunchInFlight = false;
+
+export function isGoogleSignInInFlight(): boolean {
+  return Boolean(activeGoogleSignIn || redirectLaunchInFlight);
+}
+
+/**
+ * Primary Google Sign-In flow using signInWithPopup across desktop Chrome,
+ * embedded previews/iframes, and Android Chrome so cross-origin authDomain
+ * storage partitioning does not strand users on a blank handler page.
+ * Deduplicates rapid taps so overlapping popups never cancel each other.
+ */
 export async function signInWithGoogle(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+  if (activeGoogleSignIn) return activeGoogleSignIn;
+  const env = getAuthEnvironmentDiagnostics();
+  if (!env.isBrowser) {
+    throw new AuthFlowError('auth/no-browser', 'Google sign-in is only available in a browser.');
+  }
+  activeGoogleSignIn = (async () => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider, authPopupRedirectResolver);
+      setRedirectPendingFlag(false);
+      return cred.user;
+    } catch (err) {
+      throw mapAuthError(err, env);
+    } finally {
+      activeGoogleSignIn = null;
+    }
+  })();
+  return activeGoogleSignIn;
+}
+
+/**
+ * Explicit redirect fallback ONLY for top-level non-iframe browsers where
+ * sessionStorage is verified writable (never invoked automatically inside iframes).
+ */
+export async function signInWithGoogleRedirect(): Promise<void> {
+  if (redirectLaunchInFlight) return;
+  const env = getAuthEnvironmentDiagnostics();
+  if (env.isIframe) {
+    throw new AuthFlowError(
+      'auth/iframe-redirect-blocked',
+      'Redirect sign-in cannot run inside an embedded frame. Allow popups or open BLOCKVERSE in a full browser tab.'
+    );
+  }
+  if (!env.sessionStorageAvailable) {
+    throw new AuthFlowError(
+      'auth/web-storage-unsupported',
+      'Redirect sign-in requires sessionStorage, which is blocked in this browser session. Enable site storage or use popup sign-in.'
+    );
+  }
+  redirectLaunchInFlight = true;
+  setRedirectPendingFlag(true);
+  try {
+    await signInWithRedirect(auth, googleProvider, authPopupRedirectResolver);
+  } catch (err) {
+    setRedirectPendingFlag(false);
+    throw mapAuthError(err, env);
+  } finally {
+    redirectLaunchInFlight = false;
+  }
+}
+
+/**
+ * Processes a pending Firebase OAuth redirect result once on startup so
+ * returning users always land back in the BLOCKVERSE account interface.
+ */
+export function consumeGoogleRedirectResult(): Promise<{
+  user: User | null;
+  wasRedirectFlow: boolean;
+  error: AuthFlowError | null;
+}> {
+  if (redirectCheckPromise) return redirectCheckPromise;
+  const wasPending = hasRedirectPendingFlag();
+  redirectCheckPromise = (async () => {
+    try {
+      const result = await getRedirectResult(auth, authPopupRedirectResolver);
+      if (result?.user) {
+        return { user: result.user, wasRedirectFlow: true, error: null };
+      }
+      return { user: null, wasRedirectFlow: wasPending, error: null };
+    } catch (err) {
+      return {
+        user: null,
+        wasRedirectFlow: true,
+        error: mapAuthError(err),
+      };
+    } finally {
+      setRedirectPendingFlag(false);
+    }
+  })();
+  return redirectCheckPromise;
 }
 
 export async function signOutAccount(): Promise<void> {
+  setRedirectPendingFlag(false);
+  activeGoogleSignIn = null;
+  redirectLaunchInFlight = false;
+  redirectCheckPromise = null;
   await signOut(auth);
 }
 

@@ -1,5 +1,15 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  inMemoryPersistence,
+  type Auth,
+} from 'firebase/auth';
 import {
   getFirestore,
   doc,
@@ -39,9 +49,92 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export interface AuthEnvironmentDiagnostics {
+  isBrowser: boolean;
+  isIframe: boolean;
+  isAndroidChrome: boolean;
+  sessionStorageAvailable: boolean;
+  localStorageAvailable: boolean;
+  origin: string;
+  hostname: string;
+  authDomain: string;
+}
+
+function testStorage(kind: 'sessionStorage' | 'localStorage'): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const store = window[kind];
+    if (!store) return false;
+    const probeKey = '__bv_storage_probe__';
+    store.setItem(probeKey, '1');
+    const ok = store.getItem(probeKey) === '1';
+    store.removeItem(probeKey);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function isEmbeddedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    // Cross-origin frame access throws SecurityError when embedded in another origin.
+    return true;
+  }
+}
+
+export function isAndroidChrome(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Android/i.test(ua) && /Chrome\//i.test(ua) && !/EdgA|OPR|SamsungBrowser/i.test(ua);
+}
+
+export function isSessionStorageAvailable(): boolean {
+  return testStorage('sessionStorage');
+}
+
+export function getAuthEnvironmentDiagnostics(): AuthEnvironmentDiagnostics {
+  const isBrowser = typeof window !== 'undefined';
+  return {
+    isBrowser,
+    isIframe: isEmbeddedIframe(),
+    isAndroidChrome: isAndroidChrome(),
+    sessionStorageAvailable: isSessionStorageAvailable(),
+    localStorageAvailable: testStorage('localStorage'),
+    origin: isBrowser ? window.location.origin : '',
+    hostname: isBrowser ? window.location.hostname : '',
+    authDomain: firebaseConfig.authDomain,
+  };
+}
+
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const auth = getAuth(app);
+export const authPopupRedirectResolver =
+  typeof window !== 'undefined' ? browserPopupRedirectResolver : undefined;
+
+function initFirebaseAuth(): Auth {
+  if (typeof window === 'undefined') {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Already initialized (e.g., Vite HMR reload) — reuse existing Auth instance safely.
+    return getAuth(app);
+  }
+}
+
+export const auth = initFirebaseAuth();
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

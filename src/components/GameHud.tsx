@@ -217,16 +217,18 @@ export const GameHud: React.FC<GameHudProps> = ({
         />
       )}
 
-      {/* Portal lock-in shimmer (driven purely by standing inside a physical Obsidian portal) */}
+      {/* Portal lock-in shimmer (strictly matched to the active physical portal kind) */}
       {(hud.portalProgress ?? 0) > 0.01 && (
         <div
           className="fixed inset-0 pointer-events-none transition-opacity duration-100"
           style={{
-            opacity: Math.min(0.85, (hud.portalProgress ?? 0) * 0.9),
+            opacity: Math.min(0.88, (hud.portalProgress ?? 0) * 0.92),
             background:
-              hud.dimension === 'inferno'
-                ? 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(14,165,233,0.34) 60%, rgba(250,204,21,0.52) 100%)'
-                : 'radial-gradient(circle at center, rgba(168,85,247,0.12) 0%, rgba(126,34,206,0.40) 60%, rgba(234,88,12,0.58) 100%)',
+              hud.portalKind === 'end'
+                ? 'radial-gradient(circle at center, rgba(216,180,254,0.12) 0%, rgba(126,34,206,0.44) 55%, rgba(30,27,75,0.72) 100%)'
+                : hud.dimension === 'inferno'
+                  ? 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(14,165,233,0.34) 60%, rgba(250,204,21,0.52) 100%)'
+                  : 'radial-gradient(circle at center, rgba(168,85,247,0.12) 0%, rgba(126,34,206,0.40) 60%, rgba(234,88,12,0.58) 100%)',
           }}
         />
       )}
@@ -325,19 +327,34 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {hud.endBoss && !hud.endBoss.defeated && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1 w-[min(420px,68vw)]"
+          className="fixed left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-1 w-[min(440px,72vw)]"
           style={{ top: 'max(10px, env(safe-area-inset-top))' }}
         >
-          <div className="w-full flex items-baseline justify-between px-0.5 text-[11px] sm:text-xs font-bold tracking-wide text-fuchsia-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]">
-            <span>{hud.endBoss.name}</span>
-            <span className="flex items-center gap-2 font-mono-num text-[10px] sm:text-[11px] text-fuchsia-200/90">
-              <span>Crystals {hud.endBoss.crystalsAlive}/{hud.endBoss.crystalsTotal}</span>
-              <span>{hud.endBoss.hp}/{hud.endBoss.maxHp}</span>
+          <div className="w-full flex items-baseline justify-between px-0.5 text-[11px] sm:text-xs font-bold tracking-wide text-violet-100 drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+            <span className="flex items-center gap-1.5">
+              <span>{hud.endBoss.name}</span>
+              {hud.endBoss.phaseLabel && (
+                <span className="text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-violet-300/90">
+                  {hud.endBoss.phaseLabel}
+                </span>
+              )}
+            </span>
+            <span className="flex items-center gap-2 font-mono-num text-[10px] sm:text-[11px] text-violet-200/95">
+              <span>
+                Spheres {hud.endBoss.crystalsAlive}/{hud.endBoss.crystalsTotal}
+              </span>
+              <span>
+                {hud.endBoss.hp}/{hud.endBoss.maxHp}
+              </span>
             </span>
           </div>
-          <div className="w-full h-2.5 sm:h-3 rounded-sm bg-[#160b24]/90 border border-fuchsia-400/55 overflow-hidden shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
+          <div className="w-full h-2.5 sm:h-3 rounded-sm bg-[#0f061d]/92 border border-violet-400/65 overflow-hidden shadow-[0_2px_12px_rgba(109,40,217,0.55)]">
             <div
-              className="h-full bg-gradient-to-r from-purple-700 via-fuchsia-500 to-pink-400 transition-[width] duration-150 ease-out"
+              className={`h-full transition-[width] duration-150 ease-out ${
+                hud.endBoss.shieldsActive
+                  ? 'bg-gradient-to-r from-indigo-700 via-violet-500 to-fuchsia-400'
+                  : 'bg-gradient-to-r from-purple-700 via-fuchsia-500 to-rose-400'
+              }`}
               style={{
                 width: `${Math.max(0, Math.min(100, (hud.endBoss.hp / Math.max(1, hud.endBoss.maxHp)) * 100))}%`,
               }}

@@ -607,6 +607,7 @@ export interface HudSnapshot {
   loadedChunks: number;
   dimension?: DimensionId;
   portalProgress?: number;
+  portalKind?: 'inferno' | 'end' | null;
   cinematicActive?: boolean;
   cinematicCanSkip?: boolean;
   cinematicDest?: DimensionId | null;
@@ -621,6 +622,8 @@ export interface HudSnapshot {
     maxHp: number;
     crystalsAlive: number;
     crystalsTotal: number;
+    shieldsActive?: boolean;
+    phaseLabel?: string;
     defeated: boolean;
   } | null;
   toastMessage: string | null;

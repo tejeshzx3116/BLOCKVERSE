@@ -202,6 +202,25 @@ export function detectDeviceGraphicsTier(isSoftwareGl = false): DeviceCapability
   if (isAndroid) score -= 1; // Conservative thermal headroom on mobile WebViews
   if (isTouch && memGb <= 4) score -= 1;
 
+  if (isAndroid) {
+    if (score <= 0) {
+      return {
+        tier: 'low',
+        summary: `${cores} cores · ${memGb}GB RAM`,
+      };
+    }
+    if (score <= 2) {
+      return {
+        tier: 'medium',
+        summary: `${cores} cores · ${memGb}GB RAM`,
+      };
+    }
+    return {
+      tier: 'high',
+      summary: `${cores} cores · ${memGb}GB RAM`,
+    };
+  }
+
   if (score <= -1) {
     return {
       tier: 'low',
@@ -214,7 +233,7 @@ export function detectDeviceGraphicsTier(isSoftwareGl = false): DeviceCapability
       summary: `${cores} cores · ${memGb}GB RAM`,
     };
   }
-  if (score <= 3 || isAndroid) {
+  if (score <= 3) {
     return {
       tier: 'high',
       summary: `${cores} cores · ${memGb}GB RAM`,
@@ -296,9 +315,9 @@ export class AutoGraphicsGovernor {
     if (this.emaFps < 28 && idx > 0) {
       this.lowTimer += dt;
       this.highTimer = 0;
-      if (this.lowTimer >= 2.8) {
+      if (this.lowTimer >= 1.8) {
         this.lowTimer = 0;
-        this.cooldownTimer = 7.0;
+        this.cooldownTimer = 6.0;
         this.current = GRAPHICS_ORDER[idx - 1];
         return this.current;
       }

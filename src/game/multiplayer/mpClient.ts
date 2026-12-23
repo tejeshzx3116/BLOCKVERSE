@@ -107,11 +107,30 @@ export interface JoinWorldParams {
   teamCode?: string;
 }
 
+export function resolveSafeWsEndpoint(rawBase: string): string {
+  const fallback = 'ws://localhost:3000';
+  if (!rawBase || typeof rawBase !== 'string') return fallback;
+  const trimmed = rawBase.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined') return fallback;
+  const candidate = trimmed.startsWith('https://')
+    ? 'wss://' + trimmed.slice(8)
+    : trimmed.startsWith('http://')
+      ? 'ws://' + trimmed.slice(7)
+      : trimmed;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return fallback;
+    if (!parsed.hostname || parsed.hostname === 'null') return fallback;
+    const cleanPath =
+      parsed.pathname && parsed.pathname !== '/' ? parsed.pathname.replace(/\/+$/, '') : '';
+    return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+  } catch {
+    return fallback;
+  }
+}
+
 function getWsEndpoint(): string {
-  const base = getMpBaseUrl();
-  if (base.startsWith('https://')) return 'wss://' + base.slice(8);
-  if (base.startsWith('http://')) return 'ws://' + base.slice(7);
-  return base;
+  return resolveSafeWsEndpoint(getMpBaseUrl());
 }
 
 export interface MpEndStateSnapshot {
@@ -119,7 +138,7 @@ export interface MpEndStateSnapshot {
   endPortalActivated?: boolean;
   activePortalKey?: string | null;
   hp?: number;
-  phase?: 'orbit' | 'dive' | 'perch' | 'dying' | 'dead';
+  phase?: string;
   defeated?: boolean;
   pos?: { x: number; y: number; z: number };
   yaw?: number;
@@ -161,7 +180,8 @@ export interface MpRoomCallbacks {
 }
 
 export class MultiplayerClient {
-  private client: Client;
+  private client: Client | null = null;
+  private endpoint: string;
   private presenceRoom: Room | null = null;
   public worldRoom: Room | null = null;
   private lastMoveEmitAt = 0;
@@ -174,8 +194,14 @@ export class MultiplayerClient {
     | ((pkt: { fromUid: string; fromUsername: string; worldId: string; worldName: string; inviteCode: string }) => void)
     | null = null;
 
-  constructor() {
-    this.client = new Client(getWsEndpoint());
+  constructor(customEndpoint?: string) {
+    this.endpoint = customEndpoint ? resolveSafeWsEndpoint(customEndpoint) : getWsEndpoint();
+    try {
+      this.client = new Client(this.endpoint);
+    } catch (err) {
+      console.warn('[MP] Invalid multiplayer endpoint, offline mode active:', this.endpoint, err);
+      this.client = null;
+    }
   }
 
   public get sessionId(): string {
@@ -184,6 +210,17 @@ export class MultiplayerClient {
 
   public get connected(): boolean {
     return Boolean(this.worldRoom);
+  }
+
+  public getEndpoint(): string {
+    return this.endpoint;
+  }
+
+  private requireClient(): Client {
+    if (!this.client) {
+      throw new Error('Multiplayer server URL is unavailable in this environment.');
+    }
+    return this.client;
   }
 
   public async connectPresence(
@@ -199,7 +236,7 @@ export class MultiplayerClient {
         this.presenceRoom = null;
       }
       const idToken = await getFreshIdToken();
-      const room = await this.client.joinOrCreate('lobby_presence', { idToken, username });
+      const room = await this.requireClient().joinOrCreate('lobby_presence', { idToken, username });
       this.presenceRoom = room;
 
       room.onStateChange((state: unknown) => {
@@ -244,7 +281,7 @@ export class MultiplayerClient {
     const idToken = await getFreshIdToken();
     const roomName = params.isPublic ? 'public_server' : 'private_world';
 
-    const room = await this.client.joinOrCreate(roomName, {
+    const room = await this.requireClient().joinOrCreate(roomName, {
       idToken,
       worldId: params.worldId,
       worldName: params.worldName,
@@ -485,7 +522,7 @@ export class MultiplayerClient {
     for (const d of delays) {
       await new Promise((res) => setTimeout(res, d));
       try {
-        const rejoined = await this.client.reconnect(oldRoom.reconnectionToken);
+        const rejoined = await this.requireClient().reconnect(oldRoom.reconnectionToken);
         this.attachRoomListeners(rejoined);
         this.worldRoom = rejoined;
         this.reconnecting = false;
@@ -567,7 +604,7 @@ export class MultiplayerClient {
 
   public sendEndDragonHit(
     hp: number,
-    phase: 'orbit' | 'dive' | 'perch' | 'dying' | 'dead',
+    phase: string,
     pos: { x: number; y: number; z: number },
     yaw: number
   ) {

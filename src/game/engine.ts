@@ -461,6 +461,7 @@ export class BlockverseEngine {
   private portals: PortalLinkRecord[] = [];
   private playerPlacedChests = new Set<string>();
   private portalCharge = 0;
+  private portalKind: 'inferno' | 'end' | null = null;
   private portalCooldown = 0;
   private portalHumTimer = 0;
   private infernoTransitioning = false;
@@ -478,6 +479,7 @@ export class BlockverseEngine {
     } | null;
     flightAudio: { update: (speed01: number, progress: number) => void; stop: () => void };
     lastSymbolMilestone: number;
+    lastThunderStrike: number;
     enteredMaterialise: boolean;
     destScaled: { x: number; z: number };
     progress: number;
@@ -638,6 +640,11 @@ export class BlockverseEngine {
   private resolvedQuality: GraphicsQuality = 'medium';
   private graphicsSummary = 'Auto';
   private graphicsGovernor: AutoGraphicsGovernor;
+  private isAndroid = false;
+  private ambientProbeTimer = 0;
+  private cachedAmbientNearWater = false;
+  private cachedAmbientWaterKind: 'none' | 'river' | 'ocean' | 'waterfall' = 'none';
+  private cachedAmbientUnderground = false;
   private activeAddons: AddonRecord[] = [];
   private activeAddonBonusOreChance = 0;
   private menuOrbitAngle = 0;
@@ -653,6 +660,8 @@ export class BlockverseEngine {
     this.settings = { ...initialSettings };
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareGl();
+    this.isAndroid =
+      typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
 
     const initialResolved = resolveInitialQuality(
       this.settings.graphicsMode,
@@ -663,13 +672,16 @@ export class BlockverseEngine {
     this.graphicsSummary = initialResolved.summary;
     this.graphicsGovernor = new AutoGraphicsGovernor(
       this.resolvedQuality,
-      this.isSoftwareGl ? 'low' : 'ultra'
+      this.isSoftwareGl ? 'low' : this.isAndroid ? 'high' : 'ultra'
     );
 
     const initPreset = GRAPHICS_PRESETS[this.resolvedQuality];
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && this.resolvedQuality !== 'low',
+      antialias:
+        !this.isSoftwareGl &&
+        this.resolvedQuality !== 'low' &&
+        !(this.isAndroid && this.resolvedQuality === 'medium'),
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -940,7 +952,8 @@ export class BlockverseEngine {
       this.renderer.setPixelRatio(1);
       return;
     }
-    const maxDpr = GRAPHICS_PRESETS[this.resolvedQuality].maxDpr;
+    const presetMaxDpr = GRAPHICS_PRESETS[this.resolvedQuality].maxDpr;
+    const maxDpr = this.isAndroid ? Math.min(presetMaxDpr, 1.25) : presetMaxDpr;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   }
 
@@ -1193,6 +1206,8 @@ export class BlockverseEngine {
     this.scene.add(this.creatures.group);
 
     if (dimension === 'end') {
+      const guardianTexRes =
+        this.isAndroid || this.isSoftwareGl || this.resolvedQuality === 'low' ? 256 : 512;
       this.endBoss = new EndBossManager(
         this.scene,
         endState.destroyedCrystals,
@@ -1203,7 +1218,7 @@ export class BlockverseEngine {
               this.playerVel.x += kx;
               this.playerVel.y = Math.max(this.playerVel.y, ky);
               this.playerVel.z += kz;
-              this.damagePlayer(amount, 'mob', 'Ender Dragon');
+              this.damagePlayer(amount, 'mob', 'Ender Guardian');
             }
           },
           onCrystalDestroyed: (index) => {
@@ -1217,7 +1232,7 @@ export class BlockverseEngine {
             } else {
               this.saveNow(false);
             }
-            this.showToast('End Crystal destroyed!');
+            this.showToast('Energy Sphere disabled!');
             this.emitHud();
           },
           onDragonHit: (hp) => {
@@ -1233,8 +1248,9 @@ export class BlockverseEngine {
           onBurstParticles: (pos, color, count, speed) => {
             this.spawnColorBurst(pos, color, count, speed);
           },
-          onSound: (kind) => this.sound.playDragonSound(kind),
-        }
+          onSound: (kind) => this.sound.playGuardianSound(kind),
+        },
+        guardianTexRes
       );
     }
 
@@ -1341,7 +1357,7 @@ export class BlockverseEngine {
       }
       this.addXp(500);
       this.sound.playEndPortalActivate();
-      this.showToast('Ender Dragon defeated! Exit Portal & Dragon Egg unlocked!');
+      this.showToast('Ender Guardian defeated! Exit Portal & Trophy unlocked!');
       if (this.mpActive) {
         this.mpHooks?.onEndDragonDefeat?.();
       } else {
@@ -1689,6 +1705,7 @@ export class BlockverseEngine {
     this.joyX = 0;
     this.joyY = 0;
     this.portalCharge = 0;
+    this.portalKind = null;
     this.portalCooldown = 2.8;
     this.portalHumTimer = 0;
     this.waterExitBoostTimer = 0;
@@ -1724,6 +1741,7 @@ export class BlockverseEngine {
         portalResult: null,
         flightAudio,
         lastSymbolMilestone: 0,
+        lastThunderStrike: 0,
         enteredMaterialise: false,
         destScaled,
         progress: 0,
@@ -1770,6 +1788,7 @@ export class BlockverseEngine {
     this.onGround = true;
     this.highestYBeforeFall = this.playerPos.y;
     this.portalCharge = 0;
+    this.portalKind = null;
     this.portalCooldown = 2.8;
     this.portalHumTimer = 0;
 
@@ -1786,10 +1805,10 @@ export class BlockverseEngine {
         this.world
       );
       if (restored === 0) {
-        this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+        this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight(), this.gameMode);
       }
     } else {
-      this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+      this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight(), this.gameMode);
     }
     this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
     if (this.remotePlayerSnapshots.length > 0) {
@@ -2185,6 +2204,7 @@ export class BlockverseEngine {
     this.portals = [];
     this.playerPlacedChests.clear();
     this.portalCharge = 0;
+    this.portalKind = null;
     this.portalCooldown = 0;
     this.resetSceneEntities(finalSeed, undefined, 'overworld');
 
@@ -2228,7 +2248,7 @@ export class BlockverseEngine {
 
     this.world.pregenerateAround(this.playerPos, Math.min(2, this.getRenderDistance()));
     this.env.update(0, this.playerPos, this.world.getTorchPositions(), false);
-    this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+    this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight(), this.gameMode);
     this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
 
     this.syncCameraToPlayer(0);
@@ -2251,6 +2271,7 @@ export class BlockverseEngine {
     this.touchFlyDown = false;
     this.creativeBreakCooldown = 0;
     this.portalCharge = 0;
+    this.portalKind = null;
     this.portalCooldown = 0;
     this.playerPlacedChests.clear();
 
@@ -2430,10 +2451,10 @@ export class BlockverseEngine {
         this.world
       );
       if (restored === 0) {
-        this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+        this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight(), this.gameMode);
       }
     } else {
-      this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight());
+      this.creatures.spawnInitial(this.world, this.playerPos, this.env.isNight(), this.gameMode);
     }
     this.creatures.setShadowsEnabled(!this.isSoftwareGl && this.resolvedQuality !== 'low');
 
@@ -2635,6 +2656,7 @@ export class BlockverseEngine {
       this.resetSceneEntities(this.world.seed, ow.modifiedBlocks, 'overworld');
       this.restoreDimensionContainers('overworld');
       this.portalCharge = 0;
+      this.portalKind = null;
       this.portalCooldown = 1.5;
     }
     if (this.spawnOverride) {
@@ -5128,6 +5150,7 @@ export class BlockverseEngine {
     }
     const portalHit = this.detectPortalOverlap();
     if (portalHit && this.portalCooldown <= 0 && !this.infernoTransitioning && !this.travelSession) {
+      this.portalKind = portalHit.kind;
       this.portalHumTimer -= dt;
       if (this.portalHumTimer <= 0) {
         this.portalHumTimer = 1.05;
@@ -5148,6 +5171,11 @@ export class BlockverseEngine {
       }
     } else if (this.portalCharge > 0) {
       this.portalCharge = Math.max(0, this.portalCharge - dt * 1.8);
+      if (this.portalCharge <= 0.01) {
+        this.portalKind = null;
+      }
+    } else if (this.portalKind !== null) {
+      this.portalKind = null;
     }
 
     // Creative Mode skips drowning, burning, hunger drain, and starvation
@@ -5388,7 +5416,6 @@ export class BlockverseEngine {
       if (stage !== this.lastCrackStage) {
         this.lastCrackStage = stage;
         this.crackMat.map = this.crackTextures[stage];
-        this.crackMat.needsUpdate = true;
       }
       this.crackBox.position.set(hit.blockPos.x + 0.5, hit.blockPos.y + 0.5, hit.blockPos.z + 0.5);
       this.crackBox.visible = true;
@@ -5431,12 +5458,6 @@ export class BlockverseEngine {
           brokenType,
           this.activeDimension
         );
-        if (brokenType === BlockType.DRAGON_EGG) {
-          const es = this.getEndState(this.world.seed);
-          es.dragonEggCollected = true;
-          this.dimensionData.end.endState = es;
-          this.showToast('Collected the Dragon Egg trophy!');
-        }
         if (brokenType === BlockType.DRAGON_EGG) {
           const es = this.getEndState(this.world.seed);
           es.dragonEggCollected = true;
@@ -5515,6 +5536,7 @@ export class BlockverseEngine {
     this.miningCanHarvest = true;
     this.lastCrackStage = -1;
     this.miningCache = null;
+    this.miningHitSoundTimer = 0;
     this.crackBox.visible = false;
   }
 
@@ -5651,6 +5673,7 @@ export class BlockverseEngine {
       loadedChunks: this.world.getChunkCount(),
       dimension: this.activeDimension,
       portalProgress: THREE.MathUtils.clamp(this.portalCharge, 0, 1),
+      portalKind: this.portalCharge > 0.01 ? this.portalKind : null,
       cinematicActive: Boolean(this.travelSession),
       cinematicCanSkip: Boolean(
         this.travelSession && hasCompletedDimensionalTravel() && this.travelSession.chunksReady
@@ -5788,6 +5811,15 @@ export class BlockverseEngine {
           session.lastSymbolMilestone = state.symbolPulseIndex;
           this.sound.playCinematicSymbolChime(session.toDim);
         }
+        if (
+          session.toDim === 'end' &&
+          (state.thunderStrikeIndex ?? 0) > session.lastThunderStrike
+        ) {
+          session.lastThunderStrike = state.thunderStrikeIndex ?? 0;
+          const strikeIntensity =
+            state.progress >= 0.86 ? 1.2 : 0.78 + state.speed01 * 0.25;
+          this.sound.playCosmicThunderStrike(strikeIntensity);
+        }
         if (state.enteredMaterialise && !session.enteredMaterialise) {
           session.enteredMaterialise = true;
           this.sound.playCinematicMaterialise(session.toDim);
@@ -5840,8 +5872,9 @@ export class BlockverseEngine {
       this.world.updateChunksAround(
         this.playerPos,
         this.getRenderDistance(),
-        this.isSoftwareGl ? 1 : 2,
-        this.playerVel
+        this.isSoftwareGl || this.isAndroid ? 1 : 2,
+        this.playerVel,
+        this.isAndroid ? 4.5 : undefined
       );
 
       // Throttled sky-exposure probe (~10 Hz) for smooth cave & indoor lighting
@@ -5888,7 +5921,7 @@ export class BlockverseEngine {
       const playerWearsGold = [eq.helmet, eq.chestplate, eq.leggings, eq.boots].some(
         (s) => typeof s?.item === 'string' && s.item.includes('gold')
       );
-      const lookDir = this.camera.getWorldDirection(new THREE.Vector3());
+      const lookDir = this.camera.getWorldDirection(_lookDir);
       this.creatures.update(
         dt,
         this.world,
@@ -6011,48 +6044,46 @@ export class BlockverseEngine {
       const px = Math.floor(this.camera.position.x);
       const py = Math.floor(this.camera.position.y);
       const pz = Math.floor(this.camera.position.z);
-      const headBlock = this.world.getBlock(px, py, pz);
-      const terrainH = this.world.getTerrainHeight(px, pz);
+      const headBlock = headBlockNow;
       const skyExposure = this.env.currentSkyExposure;
-      const isUnderground = skyExposure < 0.35 || py <= terrainH - 7;
-      const biome = this.world.getBiomeAt(px, pz);
-      const waterSamples = [
-        this.world.getBlock(px + 3, py - 1, pz),
-        this.world.getBlock(px - 3, py - 1, pz),
-        this.world.getBlock(px, py - 1, pz + 3),
-        this.world.getBlock(px, py - 1, pz - 3),
-        this.world.getBlock(px + 5, py - 1, pz),
-        this.world.getBlock(px - 5, py - 1, pz),
-      ];
-      let waterHits = 0;
-      for (const wb of waterSamples) {
-        if (wb === BlockType.WATER) waterHits++;
+      this.ambientProbeTimer -= dt;
+      if (this.ambientProbeTimer <= 0) {
+        this.ambientProbeTimer = 0.25;
+        const terrainH = this.world.getTerrainHeight(px, pz);
+        this.cachedAmbientUnderground = skyExposure < 0.35 || py <= terrainH - 7;
+        let waterHits = 0;
+        if (this.world.getBlock(px + 3, py - 1, pz) === BlockType.WATER) waterHits++;
+        if (this.world.getBlock(px - 3, py - 1, pz) === BlockType.WATER) waterHits++;
+        if (this.world.getBlock(px, py - 1, pz + 3) === BlockType.WATER) waterHits++;
+        if (this.world.getBlock(px, py - 1, pz - 3) === BlockType.WATER) waterHits++;
+        if (this.world.getBlock(px + 5, py - 1, pz) === BlockType.WATER) waterHits++;
+        if (this.world.getBlock(px - 5, py - 1, pz) === BlockType.WATER) waterHits++;
+        this.cachedAmbientNearWater = waterHits > 0;
+        const hasWaterfall =
+          this.cachedAmbientNearWater &&
+          ((this.world.getBlock(px + 3, py + 2, pz) === BlockType.WATER &&
+            this.world.getBlock(px + 3, py + 1, pz) === BlockType.WATER) ||
+            (this.world.getBlock(px - 3, py + 2, pz) === BlockType.WATER &&
+              this.world.getBlock(px - 3, py + 1, pz) === BlockType.WATER) ||
+            (this.world.getBlock(px, py + 2, pz + 3) === BlockType.WATER &&
+              this.world.getBlock(px, py + 1, pz + 3) === BlockType.WATER) ||
+            (this.world.getBlock(px, py + 2, pz - 3) === BlockType.WATER &&
+              this.world.getBlock(px, py + 1, pz - 3) === BlockType.WATER));
+        this.cachedAmbientWaterKind = hasWaterfall
+          ? 'waterfall'
+          : waterHits >= 4
+            ? 'ocean'
+            : this.cachedAmbientNearWater
+              ? 'river'
+              : 'none';
       }
-      const nearWater = waterHits > 0;
-      const hasWaterfall =
-        nearWater &&
-        ((this.world.getBlock(px + 3, py + 2, pz) === BlockType.WATER &&
-          this.world.getBlock(px + 3, py + 1, pz) === BlockType.WATER) ||
-          (this.world.getBlock(px - 3, py + 2, pz) === BlockType.WATER &&
-            this.world.getBlock(px - 3, py + 1, pz) === BlockType.WATER) ||
-          (this.world.getBlock(px, py + 2, pz + 3) === BlockType.WATER &&
-            this.world.getBlock(px, py + 1, pz + 3) === BlockType.WATER) ||
-          (this.world.getBlock(px, py + 2, pz - 3) === BlockType.WATER &&
-            this.world.getBlock(px, py + 1, pz - 3) === BlockType.WATER));
-      const waterKind: 'none' | 'river' | 'ocean' | 'waterfall' = hasWaterfall
-        ? 'waterfall'
-        : waterHits >= 4
-          ? 'ocean'
-          : nearWater
-            ? 'river'
-            : 'none';
       this.sound.updateAmbient(this.env.isRaining, headBlock === BlockType.WATER, true, {
         isNight: this.env.isNight(),
         timeOfDay: this.env.timeOfDay,
-        isUnderground,
-        nearWater,
-        waterKind,
-        biome,
+        isUnderground: this.cachedAmbientUnderground,
+        nearWater: this.cachedAmbientNearWater,
+        waterKind: this.cachedAmbientWaterKind,
+        biome: currentBiome,
         skyExposure,
       });
 
@@ -6131,7 +6162,8 @@ export class BlockverseEngine {
     }
 
     this.hudEmitAccum += rawDt;
-    if (this.hudEmitAccum >= 0.085) {
+    const hudInterval = this.miningProgress > 0 ? 0.05 : 0.085;
+    if (this.hudEmitAccum >= hudInterval) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
@@ -7497,7 +7529,7 @@ export class BlockverseEngine {
 
   public applyRemoteEndState(state: {
     hp?: number;
-    phase?: DragonPhase;
+    phase?: string;
     defeated?: boolean;
     destroyedCrystals?: number[];
     pos?: { x: number; y: number; z: number };

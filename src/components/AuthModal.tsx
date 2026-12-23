@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
-import { X, LogIn, UserCheck, ShieldCheck, LogOut } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, LogIn, UserCheck, ShieldCheck, LogOut, Loader2, ExternalLink } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
+  AuthFlowError,
   claimUniqueUsername,
   signInWithGoogle,
+  signInWithGoogleRedirect,
   signOutAccount,
   UserProfileData,
 } from '../game/multiplayer/socialService';
@@ -12,6 +14,10 @@ interface AuthModalProps {
   open: boolean;
   firebaseUser: User | null;
   profile: UserProfileData | null;
+  authLoading?: boolean;
+  authError?: string;
+  canTryRedirect?: boolean;
+  onClearAuthError?: () => void;
   onProfileReady: (profile: UserProfileData) => void;
   onSignedOut: () => void;
   onClose: () => void;
@@ -21,6 +27,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   firebaseUser,
   profile,
+  authLoading = false,
+  authError = '',
+  canTryRedirect = false,
+  onClearAuthError,
   onProfileReady,
   onSignedOut,
   onClose,
@@ -28,17 +38,58 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [usernameInput, setUsernameInput] = useState(profile?.username || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showRedirectOption, setShowRedirectOption] = useState(false);
+
+  useEffect(() => {
+    if (profile?.username) {
+      setUsernameInput(profile.username);
+    }
+  }, [profile?.username]);
+
+  useEffect(() => {
+    if (authError) {
+      setError(authError);
+    }
+  }, [authError]);
+
+  useEffect(() => {
+    if (canTryRedirect) {
+      setShowRedirectOption(true);
+    }
+  }, [canTryRedirect]);
 
   if (!open) return null;
+
+  const displayedError = error || authError;
 
   const handleGoogleSignIn = async () => {
     setBusy(true);
     setError('');
+    setShowRedirectOption(false);
+    onClearAuthError?.();
     try {
       await signInWithGoogle();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      if (err instanceof AuthFlowError) {
+        setError(err.message);
+        setShowRedirectOption(err.canTryRedirect);
+      } else {
+        setError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      }
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRedirectSignIn = async () => {
+    setBusy(true);
+    setError('');
+    onClearAuthError?.();
+    try {
+      await signInWithGoogleRedirect();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start redirect sign-in.');
+      setShowRedirectOption(false);
       setBusy(false);
     }
   };
@@ -61,6 +112,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSignOut = async () => {
     setBusy(true);
+    setError('');
+    onClearAuthError?.();
     try {
       await signOutAccount();
       onSignedOut();
@@ -90,7 +143,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </header>
 
         <div className="space-y-4 p-5">
-          {!firebaseUser ? (
+          {authLoading ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-6 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
+              <p className="text-sm text-slate-300">Completing sign-in and loading your account…</p>
+            </div>
+          ) : !firebaseUser ? (
             <>
               <p className="text-sm text-slate-300">
                 Sign in with Google to unlock online multiplayer worlds, friends, cloud wardrobe presets, and your unique player username. Singleplayer always remains playable offline.
@@ -100,9 +158,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 disabled={busy}
                 className="flex min-h-[46px] w-full items-center justify-center gap-2.5 rounded-lg bg-emerald-500 px-4 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
               >
-                <LogIn className="h-4 w-4" />
-                {busy ? 'Signing in…' : 'Continue with Google'}
+                {busy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <LogIn className="h-4 w-4" />
+                )}
+                {busy ? 'Waiting for Google…' : 'Continue with Google'}
               </button>
+
+              {showRedirectOption && (
+                <button
+                  type="button"
+                  onClick={() => void handleRedirectSignIn()}
+                  disabled={busy}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 text-xs font-semibold text-slate-200 transition hover:bg-white/10 disabled:opacity-50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Try Redirect Sign-In Instead
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -150,9 +224,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </>
           )}
 
-          {error && (
+          {displayedError && (
             <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-              {error}
+              {displayedError}
             </p>
           )}
         </div>

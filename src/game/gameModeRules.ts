@@ -8,6 +8,7 @@ export interface GameModeCapabilities {
   hungerEnabled: boolean;
   oxygenEnabled: boolean;
   mobsTargetPlayer: boolean;
+  spawnHostileMobs: boolean;
   creativeCatalogueAccess: boolean;
   showSurvivalVitalsHud: boolean;
   toolDurabilityEnabled: boolean;
@@ -22,6 +23,7 @@ const SURVIVAL_CAPABILITIES: GameModeCapabilities = {
   hungerEnabled: true,
   oxygenEnabled: true,
   mobsTargetPlayer: true,
+  spawnHostileMobs: true,
   creativeCatalogueAccess: false,
   showSurvivalVitalsHud: true,
   toolDurabilityEnabled: true,
@@ -36,6 +38,7 @@ const CREATIVE_CAPABILITIES: GameModeCapabilities = {
   hungerEnabled: false,
   oxygenEnabled: false,
   mobsTargetPlayer: false,
+  spawnHostileMobs: false,
   creativeCatalogueAccess: true,
   showSurvivalVitalsHud: false,
   toolDurabilityEnabled: false,
@@ -63,6 +66,10 @@ export function shouldDamageTool(mode: GameMode): boolean {
 
 export function shouldMobTargetPlayer(mode: GameMode): boolean {
   return getModeCapabilities(mode).mobsTargetPlayer;
+}
+
+export function shouldSpawnHostileMobs(mode: GameMode): boolean {
+  return getModeCapabilities(mode).spawnHostileMobs;
 }
 
 export function canAccessCreativeCatalogue(mode: GameMode): boolean {

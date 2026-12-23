@@ -639,9 +639,9 @@ export class EnvironmentSystem {
     const isEnd = this.dimension === 'end';
     const baseDaySky = this.customSkyTint ?? this.biomeSkyColor;
     if (isEnd) {
-      // Mysterious deep purple-indigo End sky with subtle violet horizon glow
-      _skyColor.set('#1a0c30');
-      _zenithColor.set('#060212');
+      // Original BLOCKVERSE End Sanctum dark cosmic abyss with muted violet horizon glow
+      _skyColor.set('#14062b');
+      _zenithColor.set('#05010e');
     } else if (isVoid) {
       // Near-black cosmic abyss sky with deep navy-violet horizon glow
       _skyColor.set('#070614');

@@ -27,7 +27,7 @@ import {
   SPIDER_RETALIATION_SECONDS,
 } from './mobs/spiderRules';
 import { AddonMobDef } from './addons';
-import { shouldMobTargetPlayer } from './gameModeRules';
+import { shouldMobTargetPlayer, shouldSpawnHostileMobs } from './gameModeRules';
 import { BiomeType, BlockType, GameMode, GraphicsQuality, ItemId } from './types';
 import { CHUNK_HEIGHT, VoxelWorld } from './world';
 
@@ -242,19 +242,39 @@ export class CreatureManager {
   public calmHostiles() {
     for (const c of this.creatures) {
       c.angryTimer = 0;
+      c.attackCooldown = Math.max(c.attackCooldown, 1.5);
+      c.rangedCooldown = Math.max(c.rangedCooldown, 2.0);
       c.fuseTimer = 0;
       c.fuseHissed = false;
       c.ramCharging = false;
       c.ramWindup = 0;
+      c.aiTimer = 2 + Math.random() * 2;
       if (c.kind === 'wolf') {
         updateMobRigFace(c.rig, 'wolf', c.variant, 'normal');
       }
     }
+    // Remove in-flight hostile projectiles when entering Creative so nothing hits the player
+    for (let i = this.arrows.length - 1; i >= 0; i--) {
+      const a = this.arrows[i];
+      this.group.remove(a.mesh);
+      a.mesh.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          ((o as THREE.Mesh).material as THREE.Material).dispose();
+        }
+      });
+    }
+    this.arrows.length = 0;
   }
 
-  public spawnInitial(world: VoxelWorld, playerPos: THREE.Vector3, isNight = false) {
+  public spawnInitial(
+    world: VoxelWorld,
+    playerPos: THREE.Vector3,
+    isNight = false,
+    gameMode: GameMode = 'survival'
+  ) {
     this.clear();
     if (world.dimension === 'void') return;
+    const allowHostiles = shouldSpawnHostileMobs(gameMode);
     const biome = world.getBiomeAt(playerPos.x, playerPos.z);
     const cap = this.getQualityCap();
 
@@ -288,7 +308,11 @@ export class CreatureManager {
       'The End': ['endermen', 'endermen', 'endermen', 'endermen', 'endermen'],
     };
 
-    const list = biomeStarters[biome] ?? biomeStarters.Plains;
+    const rawList = biomeStarters[biome] ?? biomeStarters.Plains;
+    // Strictly exclude ALL hostile mobs (skeletons, zombies, husks, blazes, endermen, etc.) in Creative mode
+    const list = allowHostiles
+      ? rawList
+      : rawList.filter((sp) => MOB_PROFILES[sp]?.disposition !== 'hostile');
     const count = Math.min(cap.passive, list.length);
     for (let i = 0; i < count; i++) {
       const species = list[i];
@@ -308,8 +332,13 @@ export class CreatureManager {
       }
     }
 
-    // Only spawn an initial surface Spider if in Overworld during nighttime
-    if (world.dimension !== 'inferno' && canSpiderSpawnOnSurface(isNight) && this.creatures.length < cap.total) {
+    // Only spawn an initial surface Spider if Survival mode, Overworld, and nighttime
+    if (
+      allowHostiles &&
+      world.dimension === 'overworld' &&
+      canSpiderSpawnOnSurface(isNight) &&
+      this.creatures.length < cap.total
+    ) {
       const spAngle = Math.random() * Math.PI * 2;
       const spX = playerPos.x + Math.cos(spAngle) * 20;
       const spZ = playerPos.z + Math.sin(spAngle) * 20;
@@ -1384,17 +1413,17 @@ export class CreatureManager {
       }
     }
 
-    // 3. Throttled adaptive biome & Inferno structure spawning
+    // 3. Throttled adaptive biome & Inferno structure spawning (strictly respects gameMode)
     this.spawnCheckTimer += dt;
     if (this.spawnCheckTimer >= 2.8) {
       this.spawnCheckTimer = 0;
-      this.maintainAdaptiveSpawns(world, playerPos, isNight);
+      this.maintainAdaptiveSpawns(world, playerPos, isNight, gameMode);
     }
-    if (world.dimension === 'inferno') {
+    if (world.dimension === 'inferno' && shouldSpawnHostileMobs(gameMode)) {
       this.structureSpawnTimer += dt;
       if (this.structureSpawnTimer >= 5.5) {
         this.structureSpawnTimer = 0;
-        this.maintainInfernoStructureSpawns(world, playerPos);
+        this.maintainInfernoStructureSpawns(world, playerPos, gameMode);
       }
     }
 
@@ -2023,6 +2052,7 @@ export class CreatureManager {
     gameMode: GameMode = 'survival',
     playerWearsGold = false
   ): boolean {
+    if (!shouldMobTargetPlayer(gameMode)) return false;
     if (c.tamed || dist > c.profile.detectRange) return false;
 
     // VARKUN: neutral when player wears gold armor (unless provoked!)
@@ -2076,8 +2106,14 @@ export class CreatureManager {
     return false;
   }
 
-  private maintainAdaptiveSpawns(world: VoxelWorld, playerPos: THREE.Vector3, isNight: boolean) {
+  private maintainAdaptiveSpawns(
+    world: VoxelWorld,
+    playerPos: THREE.Vector3,
+    isNight: boolean,
+    gameMode: GameMode = 'survival'
+  ) {
     if (world.dimension === 'void') return;
+    const allowHostiles = shouldSpawnHostileMobs(gameMode);
     const cap = this.getQualityCap();
     if (this.creatures.length >= cap.total) return;
 
@@ -2089,12 +2125,19 @@ export class CreatureManager {
     }
 
     const wantHostile =
-      hostileCount < cap.hostile && (isNight ? Math.random() < 0.72 : Math.random() < 0.25);
+      allowHostiles &&
+      hostileCount < cap.hostile &&
+      (isNight ? Math.random() < 0.72 : Math.random() < 0.25);
     const wantPassive = !wantHostile && passiveCount < cap.passive;
     if (!wantHostile && !wantPassive) return;
 
-    // Underground caves in Overworld may spawn Spiders at any time (day or night)
-    if (world.dimension !== 'inferno' && wantHostile && (!isNight ? Math.random() < 0.55 : Math.random() < 0.2)) {
+    // Underground caves in Overworld may spawn Spiders at any time (day or night) in Survival only
+    if (
+      allowHostiles &&
+      world.dimension === 'overworld' &&
+      wantHostile &&
+      (!isNight ? Math.random() < 0.55 : Math.random() < 0.2)
+    ) {
       const cavePos = findDarkCaveSpiderSpawnPos(world, playerPos, world.getTorchPositions(), {
         maxY: CHUNK_HEIGHT,
       });
@@ -2229,8 +2272,12 @@ export class CreatureManager {
     this.spawnCreatureAt(chosen.id, sx, spawnY, sz, { biome });
   }
 
-  private maintainInfernoStructureSpawns(world: VoxelWorld, playerPos: THREE.Vector3) {
-    if (world.dimension !== 'inferno') return;
+  private maintainInfernoStructureSpawns(
+    world: VoxelWorld,
+    playerPos: THREE.Vector3,
+    gameMode: GameMode = 'survival'
+  ) {
+    if (world.dimension !== 'inferno' || !shouldSpawnHostileMobs(gameMode)) return;
     const cap = this.getQualityCap();
     if (this.creatures.length >= cap.total) return;
 

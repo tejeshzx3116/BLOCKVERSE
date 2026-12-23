@@ -30,6 +30,7 @@ import {
 } from './game/multiplayer/mpClient';
 import {
   blockPlayer,
+  consumeGoogleRedirectResult,
   loadLocalWardrobe,
   loadUserProfile,
   loadWardrobeForUser,
@@ -158,6 +159,9 @@ export default function App() {
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfileData | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authCanTryRedirect, setAuthCanTryRedirect] = useState(false);
   const [wardrobe, setWardrobe] = useState<WardrobeStateData>(() => loadLocalWardrobe());
   const [showAuth, setShowAuth] = useState(false);
   const [showWardrobe, setShowWardrobe] = useState(false);
@@ -284,12 +288,34 @@ export default function App() {
     mpClientRef.current = mp;
     voiceRef.current = new VoiceManager(mp);
 
+    let cancelled = false;
+    void (async () => {
+      const res = await consumeGoogleRedirectResult();
+      if (cancelled) return;
+      if (res.wasRedirectFlow) {
+        setShowAuth(true);
+        if (res.error) {
+          setAuthError(res.error.message);
+          setAuthCanTryRedirect(res.error.canTryRedirect);
+          setAuthLoading(false);
+        } else if (res.user) {
+          setFirebaseUser(res.user);
+          setAuthError('');
+          setAuthCanTryRedirect(false);
+        }
+      }
+    })();
+
     const unsub = subscribeAuth((user) => {
       setFirebaseUser(user);
       if (!user) {
         setProfile(null);
+        setAuthLoading(false);
         return;
       }
+      setAuthError('');
+      setAuthCanTryRedirect(false);
+      setAuthLoading(true);
       void (async () => {
         try {
           const [prof, wData] = await Promise.all([
@@ -311,11 +337,14 @@ export default function App() {
           }
         } catch (err) {
           console.warn('[Auth] Hydration warning:', err);
+        } finally {
+          if (!cancelled) setAuthLoading(false);
         }
       })();
     });
 
     return () => {
+      cancelled = true;
       unsub();
       if (chunkFlushTimerRef.current) clearInterval(chunkFlushTimerRef.current);
       voiceRef.current?.disable();
@@ -1024,6 +1053,13 @@ export default function App() {
         open={showAuth}
         firebaseUser={firebaseUser}
         profile={profile}
+        authLoading={authLoading}
+        authError={authError}
+        canTryRedirect={authCanTryRedirect}
+        onClearAuthError={() => {
+          setAuthError('');
+          setAuthCanTryRedirect(false);
+        }}
         onProfileReady={(prof) => {
           setProfile(prof);
           void mpClientRef.current?.connectPresence(
@@ -1037,6 +1073,8 @@ export default function App() {
         }}
         onSignedOut={() => {
           setProfile(null);
+          setAuthError('');
+          setAuthCanTryRedirect(false);
           setPresenceMap(new Map());
         }}
         onClose={() => setShowAuth(false)}
