@@ -181,7 +181,7 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 function initDb() {
   const transportOptions =
     typeof window !== 'undefined'
-      ? { experimentalForceLongPolling: true }
+      ? { experimentalAutoDetectLongPolling: true }
       : {};
 
   try {

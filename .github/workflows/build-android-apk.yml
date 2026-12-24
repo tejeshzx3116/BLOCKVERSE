@@ -152,10 +152,57 @@ jobs:
         if: always()
         run: rm -f android/app/google-services.json
 
-      - name: Package APK artifact
+      - name: Verify and package APK artifact
         run: |
+          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          APK_OUT="artifacts/BLOCKVERSE-v1.0.apk"
+          if [ ! -s "$APK_SRC" ]; then
+            echo "::error::Expected APK not found or empty at $APK_SRC"
+            exit 1
+          fi
+          if [ -f "android/app/google-services.json" ]; then
+            echo "::error::Temporary android/app/google-services.json was not removed before packaging."
+            exit 1
+          fi
           mkdir -p artifacts
-          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/BLOCKVERSE-v1.0.apk
+          cp "$APK_SRC" "$APK_OUT"
+          APK_BYTES=$(wc -c < "$APK_OUT")
+          APK_SIZE=$(du -h "$APK_OUT" | cut -f1)
+          APK_SHA256=$(sha256sum "$APK_OUT" | cut -d' ' -f1)
+          python3 - "$APK_OUT" <<'PY'
+          import json, sys, zipfile
+          apk_path = sys.argv[1]
+          with zipfile.ZipFile(apk_path, 'r') as zf:
+              names = set(zf.namelist())
+              required = [
+                  'assets/public/index.html',
+                  'assets/capacitor.config.json',
+                  'assets/capacitor.plugins.json',
+              ]
+              for r in required:
+                  if r not in names:
+                      raise SystemExit(f'::error::Missing required APK entry: {r}')
+              if any(n.endswith('google-services.json') for n in names):
+                  raise SystemExit('::error::google-services.json must not be bundled inside the APK.')
+              plugins = json.loads(zf.read('assets/capacitor.plugins.json').decode('utf-8'))
+              if not any(p.get('pkg') == '@capacitor-firebase/authentication' for p in plugins):
+                  raise SystemExit('::error::@capacitor-firebase/authentication missing from APK capacitor.plugins.json')
+              idx_html = zf.read('assets/public/index.html').decode('utf-8')
+              with open('dist/index.html', 'r', encoding='utf-8') as f:
+                  if idx_html != f.read():
+                      raise SystemExit('::error::APK assets/public/index.html does not match dist/index.html')
+              print('Verified APK contains fresh dist/index.html, capacitor.config.json, and @capacitor-firebase/authentication plugin (no google-services.json bundled).')
+          PY
+          echo "APK path: $APK_OUT ($APK_SIZE, $APK_BYTES bytes)"
+          echo "APK SHA-256: $APK_SHA256"
+          {
+            echo "### BLOCKVERSE Android APK Build Verified"
+            echo "- **Source APK**: \`$APK_SRC\`"
+            echo "- **Packaged Artifact**: \`$APK_OUT\`"
+            echo "- **Size**: $APK_SIZE ($APK_BYTES bytes)"
+            echo "- **SHA-256**: \`$APK_SHA256\`"
+            echo "- **Verified Contents**: fresh \`dist/index.html\`, \`capacitor.config.json\`, \`@capacitor-firebase/authentication\`, no \`google-services.json\` bundled"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload BLOCKVERSE APK artifact
         uses: actions/upload-artifact@v4
