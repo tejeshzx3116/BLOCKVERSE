@@ -168,28 +168,29 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-30 pointer-events-none flex flex-col justify-between px-4 py-5 sm:py-8">
+    <div className="fixed inset-0 z-30 pointer-events-none flex flex-col overflow-hidden pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-[max(2rem,env(safe-area-inset-top))] short:pt-[max(0.625rem,env(safe-area-inset-top))] pb-[max(1.125rem,env(safe-area-inset-bottom))] sm:pb-[max(1.75rem,env(safe-area-inset-bottom))] short:pb-[max(0.625rem,env(safe-area-inset-bottom))]">
       {/* Subtle top & bottom sky legibility feathering — never darkens or covers the 3D world */}
       <div
-        className="pointer-events-none fixed inset-x-0 top-0 h-32"
+        className="pointer-events-none fixed inset-x-0 top-0 h-32 short:h-20"
         style={{
           background:
             'linear-gradient(180deg, rgba(8, 22, 40, 0.42) 0%, rgba(8, 22, 40, 0) 100%)',
         }}
       />
       <div
-        className="pointer-events-none fixed inset-x-0 bottom-0 h-24"
+        className="pointer-events-none fixed inset-x-0 bottom-0 h-24 short:h-16"
         style={{
           background:
             'linear-gradient(0deg, rgba(8, 22, 40, 0.48) 0%, rgba(8, 22, 40, 0) 100%)',
         }}
       />
 
-      {/* Top Floating BLOCKVERSE Logo */}
-      <div className="relative z-10 text-center pt-1 sm:pt-3 select-none">
+      {/* Zone 1: Top Floating BLOCKVERSE Logo (locked, never overlapped) */}
+      <header className="relative z-10 shrink-0 text-center pt-1 sm:pt-2 short:pt-0 select-none">
         <h1
-          className="font-display text-4xl sm:text-6xl font-bold tracking-[0.16em] text-white"
+          className="font-display font-bold leading-none tracking-[0.12em] sm:tracking-[0.16em] text-white"
           style={{
+            fontSize: 'clamp(1.875rem, min(9.2vw, 9.2vh), 3.75rem)',
             textShadow:
               '0 4px 0 rgba(12, 24, 42, 0.78), 0 10px 28px rgba(8, 18, 34, 0.65)',
             textWrap: 'balance',
@@ -197,84 +198,83 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         >
           BLOCKVERSE
         </h1>
-      </div>
+      </header>
 
-      {/* Center: Compact home buttons OR multi-world selection overlay */}
-      <div className="relative z-10 flex-1 flex items-center justify-center my-2 min-h-0">
+      {/* Zone 2: Scroll-safe centered menu buttons OR multi-world selection overlay */}
+      <div className="relative z-10 flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden touch-pan-y py-3 short:py-2">
+        <div className="min-h-full w-full flex flex-col items-center justify-center">
         {!showPlayOverlay ? (
           <nav
             aria-label="Main Menu"
-            className="pointer-events-auto w-full max-w-[270px] sm:max-w-[300px] flex flex-col gap-2 sm:gap-2.5"
+            className="pointer-events-auto bv-menu-grid w-full max-w-[270px] sm:max-w-[300px] short:max-w-[384px] gap-2 sm:gap-2.5 short:gap-2"
           >
             <button
               type="button"
               onClick={handleOpenPlay}
-              className="w-full py-3 sm:py-3.5 px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] border-b-4 border-emerald-700 text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(6,24,18,0.45)] transition-all whitespace-nowrap cursor-pointer"
+              className="bv-menu-play w-full h-[48px] sm:h-[54px] short:h-[44px] px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] border-b-4 border-emerald-700 text-slate-950 font-display font-bold text-base sm:text-lg short:text-[15px] tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(6,24,18,0.45)] transition-all whitespace-nowrap cursor-pointer"
             >
-              <Play className="w-5 h-5 fill-current" />
+              <Play className="w-5 h-5 short:w-4 short:h-4 fill-current shrink-0" />
               <span>SINGLEPLAYER</span>
             </button>
 
             <button
               type="button"
               onClick={onOpenMultiplayer}
-              className="w-full py-3 px-5 rounded-md bg-sky-500 hover:bg-sky-400 active:scale-[0.98] border-b-4 border-sky-700 text-slate-950 font-display font-bold text-sm sm:text-base tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(8,22,42,0.45)] transition-all whitespace-nowrap cursor-pointer"
+              className="bv-menu-multi w-full h-[44px] sm:h-[48px] short:h-[40px] px-4 short:px-3 rounded-md bg-sky-500 hover:bg-sky-400 active:scale-[0.98] border-b-4 short:border-b-[3px] border-sky-700 text-slate-950 font-display font-bold text-sm sm:text-base short:text-[13px] tracking-[0.12em] short:tracking-[0.07em] flex items-center justify-center gap-2 short:gap-1.5 shadow-[0_10px_24px_rgba(8,22,42,0.45)] transition-all whitespace-nowrap cursor-pointer"
             >
-              <Globe className="w-4 h-4" />
+              <Globe className="w-4 h-4 short:w-3.5 short:h-3.5 shrink-0" />
               <span>MULTIPLAYER</span>
             </button>
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={onOpenWardrobe}
-                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
-                <span>WARDROBE</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenFriends}
-                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
-              >
-                <Users className="w-3.5 h-3.5 text-sky-300" />
-                <span>FRIENDS</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
-              >
-                <Settings className="w-3.5 h-3.5 text-sky-300" />
-                <span>SETTINGS</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onOpenCredits}
-                className="py-2.5 px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
-              >
-                <Award className="w-3.5 h-3.5 text-amber-300" />
-                <span>CREDITS</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onOpenWardrobe}
+              className="bv-menu-wardrobe h-[40px] sm:h-[42px] short:h-[40px] px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-[13px] tracking-[0.08em] short:tracking-[0.07em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <span>WARDROBE</span>
+            </button>
 
             <button
               type="button"
-              onClick={onOpenAccount}
-              className="mt-0.5 py-2 px-4 rounded-md bg-[#0c141f]/75 hover:bg-[#162436]/90 border border-white/15 text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+              onClick={onOpenFriends}
+              className="bv-menu-friends h-[40px] sm:h-[42px] short:h-[40px] px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-[13px] tracking-[0.08em] short:tracking-[0.07em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
             >
-              <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{usernameLabel ? `Account · ${usernameLabel}` : 'Sign In for Multiplayer'}</span>
+              <Users className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span>FRIENDS</span>
             </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="bv-menu-settings h-[40px] sm:h-[42px] short:h-[40px] px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-[13px] tracking-[0.08em] short:tracking-[0.07em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+              <span>SETTINGS</span>
+            </button>
+
+            <div className="bv-menu-utility">
+              <button
+                type="button"
+                onClick={onOpenCredits}
+                className="bv-menu-credits h-[40px] sm:h-[42px] short:h-[34px] px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] short:border-b-2 border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-xs tracking-[0.08em] short:tracking-[0.06em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>CREDITS</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenAccount}
+                className="bv-menu-account mt-0.5 short:mt-0 h-[36px] short:h-[34px] px-4 short:px-3.5 rounded-md bg-[#0c141f]/78 hover:bg-[#162436]/92 active:scale-[0.98] border border-white/18 text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="truncate">{usernameLabel ? `Account · ${usernameLabel}` : 'Sign In for Multiplayer'}</span>
+              </button>
+            </div>
           </nav>
         ) : (
-          <div className="pointer-events-auto w-full max-w-2xl max-h-[78vh] flex flex-col rounded-lg bg-[#0d1624]/94 border border-white/20 p-3.5 sm:p-5 gap-3 shadow-2xl">
+          <div className="pointer-events-auto w-full max-w-2xl max-h-full flex flex-col rounded-lg bg-[#0d1624]/94 border border-white/20 p-3.5 sm:p-5 short:p-3 gap-3 short:gap-2 shadow-2xl">
             {/* Header */}
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5 shrink-0">
               <button
@@ -336,7 +336,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
             {/* Create New World panel */}
             {showNewWorldPanel ? (
-              <div className="p-3.5 sm:p-4 rounded bg-[#09101a] border border-white/12 space-y-3 overflow-y-auto">
+              <div className="p-3.5 sm:p-4 short:p-3 rounded bg-[#09101a] border border-white/12 space-y-3 short:space-y-2 overflow-y-auto touch-pan-y">
                 <div className="space-y-1">
                   <label htmlFor="bv-world-name" className="block text-xs font-semibold text-slate-200">
                     World Name
@@ -417,7 +417,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </div>
             ) : (
               /* Scrollable Saved Worlds List */
-              <div className="overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0">
+              <div className="overflow-y-auto touch-pan-y space-y-2 pr-0.5 flex-1 min-h-0">
                 {worlds.map((world) => {
                   const mode = normalizeGameMode(world.gameMode);
                   const isActive = world.id === activeWorldId;
@@ -533,17 +533,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             )}
           </div>
         )}
+        </div>
       </div>
 
-      {/* Bottom Version Info */}
-      <div className="relative z-10 text-center pb-0.5 select-none">
+      {/* Zone 3: Bottom Version Info (locked, centered on all screens) */}
+      <footer className="relative z-10 shrink-0 text-center pt-1 short:pt-0 pb-0.5 select-none">
         <span
-          className="text-xs font-semibold tracking-[0.22em] text-white/90"
+          className="inline-block text-xs leading-tight font-semibold tracking-[0.22em] text-white/90"
           style={{ textShadow: '0 2px 8px rgba(8, 18, 34, 0.8)' }}
         >
           BLOCKVERSE V2.0
         </span>
-      </div>
+      </footer>
     </div>
   );
 };

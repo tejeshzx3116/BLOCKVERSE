@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant short (@media (max-height: 480px));
+
 @layer base {
   html,
   body,
@@ -18,6 +20,70 @@
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     background-color: #0e1318;
     color: #f1f5f9;
+  }
+}
+
+/* Main menu responsive layout — height-aware so mobile landscape keeps full title clearance */
+.bv-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas:
+    'play play'
+    'multi multi'
+    'wardrobe friends'
+    'settings credits'
+    'account account';
+}
+
+.bv-menu-play {
+  grid-area: play;
+}
+.bv-menu-multi {
+  grid-area: multi;
+}
+.bv-menu-wardrobe {
+  grid-area: wardrobe;
+}
+.bv-menu-friends {
+  grid-area: friends;
+}
+.bv-menu-settings {
+  grid-area: settings;
+}
+.bv-menu-credits {
+  grid-area: credits;
+}
+.bv-menu-account {
+  grid-area: account;
+}
+.bv-menu-utility {
+  display: contents;
+}
+
+@media (max-height: 480px) {
+  .bv-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      'play play'
+      'multi wardrobe'
+      'friends settings'
+      'utility utility';
+  }
+  .bv-menu-utility {
+    grid-area: utility;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-width: 0;
+  }
+  .bv-menu-account {
+    order: 1;
+    min-width: 0;
+  }
+  .bv-menu-credits {
+    order: 2;
+    flex-shrink: 0;
   }
 }
 

@@ -259,15 +259,17 @@ export class MultiplayerClient {
         if (gen !== this.presenceGeneration) return;
 
         let room: Room | null = null;
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const idToken = await getFreshIdToken(attempt > 0);
+        const retryDelays = [400, 1000, 2000];
+        for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+          const idToken = await getFreshIdToken(false);
           if (gen !== this.presenceGeneration) return;
           try {
             room = await this.requireClient().joinOrCreate('lobby_presence', { idToken, username });
             break;
           } catch (err) {
-            if (attempt === 0 && this.isSeatReservationExpired(err)) {
-              await new Promise((res) => setTimeout(res, 350));
+            if (attempt < retryDelays.length && this.isSeatReservationExpired(err)) {
+              await new Promise((res) => setTimeout(res, retryDelays[attempt]));
+              if (gen !== this.presenceGeneration) return;
               continue;
             }
             throw err;
@@ -284,6 +286,16 @@ export class MultiplayerClient {
           return;
         }
         this.presenceRoom = room;
+        room.onDrop(() => {
+          if (this.presenceRoom === room) {
+            this.presenceRoom = null;
+          }
+        });
+        room.onLeave(() => {
+          if (this.presenceRoom === room) {
+            this.presenceRoom = null;
+          }
+        });
 
         room.onStateChange((state: unknown) => {
           const onlineMap = (state as { online?: { forEach: (cb: (v: Record<string, unknown>, k: string) => void) => void } })?.online;
@@ -335,8 +347,9 @@ export class MultiplayerClient {
     const roomName = params.isPublic ? 'public_server' : 'private_world';
 
     let room: Room | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const idToken = await getFreshIdToken(attempt > 0);
+    const retryDelays = [400, 1000, 2000];
+    for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+      const idToken = await getFreshIdToken(false);
       try {
         room = await this.requireClient().joinOrCreate(roomName, {
           idToken,
@@ -363,8 +376,8 @@ export class MultiplayerClient {
         });
         break;
       } catch (err) {
-        if (attempt === 0 && this.isSeatReservationExpired(err)) {
-          await new Promise((res) => setTimeout(res, 400));
+        if (attempt < retryDelays.length && this.isSeatReservationExpired(err)) {
+          await new Promise((res) => setTimeout(res, retryDelays[attempt]));
           continue;
         }
         throw err;
@@ -590,8 +603,19 @@ export class MultiplayerClient {
     const delays = [1000, 2000, 4000, 6000];
     for (const d of delays) {
       await new Promise((res) => setTimeout(res, d));
+      if (!this.reconnecting || this.worldRoom !== oldRoom) {
+        return;
+      }
       try {
         const rejoined = await this.requireClient().reconnect(oldRoom.reconnectionToken);
+        if (!this.reconnecting || this.worldRoom !== oldRoom) {
+          try {
+            await rejoined.leave(true);
+          } catch {
+            // Ignore
+          }
+          return;
+        }
         this.attachRoomListeners(rejoined);
         this.worldRoom = rejoined;
         this.reconnecting = false;
@@ -606,8 +630,11 @@ export class MultiplayerClient {
         // Retry next backoff for transient network failures
       }
     }
-    this.reconnecting = false;
-    this.callbacks.onConnectionState?.('disconnected');
+    if (this.worldRoom === oldRoom) {
+      this.reconnecting = false;
+      this.worldRoom = null;
+      this.callbacks.onConnectionState?.('disconnected');
+    }
   }
 
   public sendMove(pkt: {
@@ -741,13 +768,14 @@ export class MultiplayerClient {
       this.syncTimer = null;
     }
     this.reconnecting = false;
-    if (this.worldRoom) {
+    const oldRoom = this.worldRoom;
+    this.worldRoom = null;
+    if (oldRoom) {
       try {
-        await this.worldRoom.leave(true);
+        await oldRoom.leave(true);
       } catch {
         // Ignore already-closed room
       }
-      this.worldRoom = null;
     }
     this.sendPresenceStatus('online', '');
   }

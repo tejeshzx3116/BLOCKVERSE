@@ -60126,7 +60126,7 @@ function isCredentialManagerFallbackError(err) {
 }
 async function signInWithGoogleNativeCapacitor(env) {
 	const { FirebaseAuthentication } = await __vitePreload(async () => {
-		const { FirebaseAuthentication } = await import("./esm-CPOQ-I0d.js");
+		const { FirebaseAuthentication } = await import("./esm-BTdYujeT.js");
 		return { FirebaseAuthentication };
 	}, [], import.meta.url);
 	let nativeResult;
@@ -60257,7 +60257,7 @@ async function signOutAccount() {
 	redirectCheckPromise = null;
 	if (getAuthEnvironmentDiagnostics().isCapacitorNative) try {
 		const { FirebaseAuthentication } = await __vitePreload(async () => {
-			const { FirebaseAuthentication } = await import("./esm-CPOQ-I0d.js");
+			const { FirebaseAuthentication } = await import("./esm-BTdYujeT.js");
 			return { FirebaseAuthentication };
 		}, [], import.meta.url);
 		await FirebaseAuthentication.signOut();
@@ -120897,21 +120897,22 @@ var MainMenu = ({ worlds, activeWorldId, worldLoadError, usernameLabel, onDismis
 		setSeedText("");
 	};
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: "fixed inset-0 z-30 pointer-events-none flex flex-col justify-between px-4 py-5 sm:py-8",
+		className: "fixed inset-0 z-30 pointer-events-none flex flex-col overflow-hidden pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:pt-[max(2rem,env(safe-area-inset-top))] short:pt-[max(0.625rem,env(safe-area-inset-top))] pb-[max(1.125rem,env(safe-area-inset-bottom))] sm:pb-[max(1.75rem,env(safe-area-inset-bottom))] short:pb-[max(0.625rem,env(safe-area-inset-bottom))]",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "pointer-events-none fixed inset-x-0 top-0 h-32",
+				className: "pointer-events-none fixed inset-x-0 top-0 h-32 short:h-20",
 				style: { background: "linear-gradient(180deg, rgba(8, 22, 40, 0.42) 0%, rgba(8, 22, 40, 0) 100%)" }
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "pointer-events-none fixed inset-x-0 bottom-0 h-24",
+				className: "pointer-events-none fixed inset-x-0 bottom-0 h-24 short:h-16",
 				style: { background: "linear-gradient(0deg, rgba(8, 22, 40, 0.48) 0%, rgba(8, 22, 40, 0) 100%)" }
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "relative z-10 text-center pt-1 sm:pt-3 select-none",
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("header", {
+				className: "relative z-10 shrink-0 text-center pt-1 sm:pt-2 short:pt-0 select-none",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-					className: "font-display text-4xl sm:text-6xl font-bold tracking-[0.16em] text-white",
+					className: "font-display font-bold leading-none tracking-[0.12em] sm:tracking-[0.16em] text-white",
 					style: {
+						fontSize: "clamp(1.875rem, min(9.2vw, 9.2vh), 3.75rem)",
 						textShadow: "0 4px 0 rgba(12, 24, 42, 0.78), 0 10px 28px rgba(8, 18, 34, 0.65)",
 						textWrap: "balance"
 					},
@@ -120919,275 +120920,279 @@ var MainMenu = ({ worlds, activeWorldId, worldLoadError, usernameLabel, onDismis
 				})
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "relative z-10 flex-1 flex items-center justify-center my-2 min-h-0",
-				children: !showPlayOverlay ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
-					"aria-label": "Main Menu",
-					className: "pointer-events-auto w-full max-w-[270px] sm:max-w-[300px] flex flex-col gap-2 sm:gap-2.5",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: handleOpenPlay,
-							className: "w-full py-3 sm:py-3.5 px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] border-b-4 border-emerald-700 text-slate-950 font-display font-bold text-base sm:text-lg tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(6,24,18,0.45)] transition-all whitespace-nowrap cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-current" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "SINGLEPLAYER" })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: onOpenMultiplayer,
-							className: "w-full py-3 px-5 rounded-md bg-sky-500 hover:bg-sky-400 active:scale-[0.98] border-b-4 border-sky-700 text-slate-950 font-display font-bold text-sm sm:text-base tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(8,22,42,0.45)] transition-all whitespace-nowrap cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Globe, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "MULTIPLAYER" })]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "grid grid-cols-2 gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+				className: "relative z-10 flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden touch-pan-y py-3 short:py-2",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "min-h-full w-full flex flex-col items-center justify-center",
+					children: !showPlayOverlay ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
+						"aria-label": "Main Menu",
+						className: "pointer-events-auto bv-menu-grid w-full max-w-[270px] sm:max-w-[300px] short:max-w-[384px] gap-2 sm:gap-2.5 short:gap-2",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: handleOpenPlay,
+								className: "bv-menu-play w-full h-[48px] sm:h-[54px] short:h-[44px] px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] border-b-4 border-emerald-700 text-slate-950 font-display font-bold text-base sm:text-lg short:text-[15px] tracking-[0.12em] flex items-center justify-center gap-2.5 shadow-[0_10px_24px_rgba(6,24,18,0.45)] transition-all whitespace-nowrap cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 short:w-4 short:h-4 fill-current shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "SINGLEPLAYER" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: onOpenMultiplayer,
+								className: "bv-menu-multi w-full h-[44px] sm:h-[48px] short:h-[40px] px-4 short:px-3 rounded-md bg-sky-500 hover:bg-sky-400 active:scale-[0.98] border-b-4 short:border-b-[3px] border-sky-700 text-slate-950 font-display font-bold text-sm sm:text-base short:text-[13px] tracking-[0.12em] short:tracking-[0.07em] flex items-center justify-center gap-2 short:gap-1.5 shadow-[0_10px_24px_rgba(8,22,42,0.45)] transition-all whitespace-nowrap cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Globe, { className: "w-4 h-4 short:w-3.5 short:h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "MULTIPLAYER" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: onOpenWardrobe,
-								className: "py-2.5 px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-3.5 h-3.5 text-emerald-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "WARDROBE" })]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								className: "bv-menu-wardrobe h-[40px] sm:h-[42px] short:h-[40px] px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-[13px] tracking-[0.08em] short:tracking-[0.07em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-3.5 h-3.5 text-emerald-300 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "WARDROBE" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: onOpenFriends,
-								className: "py-2.5 px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-3.5 h-3.5 text-sky-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "FRIENDS" })]
-							})]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "grid grid-cols-2 gap-2",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								className: "bv-menu-friends h-[40px] sm:h-[42px] short:h-[40px] px-3 rounded-md bg-[#0f1b2d]/85 hover:bg-[#162740]/95 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-[13px] tracking-[0.08em] short:tracking-[0.07em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, { className: "w-3.5 h-3.5 text-sky-300 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "FRIENDS" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: onOpenSettings,
-								className: "py-2.5 px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Settings, { className: "w-3.5 h-3.5 text-sky-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "SETTINGS" })]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-								type: "button",
-								onClick: onOpenCredits,
-								className: "py-2.5 px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm tracking-[0.08em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Award, { className: "w-3.5 h-3.5 text-amber-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "CREDITS" })]
-							})]
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: onOpenAccount,
-							className: "mt-0.5 py-2 px-4 rounded-md bg-[#0c141f]/75 hover:bg-[#162436]/90 border border-white/15 text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserCheck, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: usernameLabel ? `Account · ${usernameLabel}` : "Sign In for Multiplayer" })]
-						})
-					]
-				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					className: "pointer-events-auto w-full max-w-2xl max-h-[78vh] flex flex-col rounded-lg bg-[#0d1624]/94 border border-white/20 p-3.5 sm:p-5 gap-3 shadow-2xl",
-					children: [
-						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center justify-between gap-2 border-b border-white/10 pb-2.5 shrink-0",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								className: "bv-menu-settings h-[40px] sm:h-[42px] short:h-[40px] px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-[13px] tracking-[0.08em] short:tracking-[0.07em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Settings, { className: "w-3.5 h-3.5 text-sky-300 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "SETTINGS" })]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "bv-menu-utility",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
-									onClick: () => {
-										if (showNewWorldPanel && hasWorlds) setShowNewWorldPanel(false);
-										else setShowPlayOverlay(false);
-									},
-									className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded bg-[#182538] hover:bg-[#22344f] border border-white/12 text-xs font-semibold text-slate-100 cursor-pointer shrink-0",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeft, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: showNewWorldPanel && hasWorlds ? "Worlds" : "Back" })]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-									className: "font-display text-sm sm:text-lg font-bold tracking-wider text-white truncate",
-									children: showNewWorldPanel ? "CREATE NEW WORLD" : `SELECT WORLD (${worlds.length})`
-								}),
-								!showNewWorldPanel ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									onClick: onOpenCredits,
+									className: "bv-menu-credits h-[40px] sm:h-[42px] short:h-[34px] px-3 rounded-md bg-[#0f1b2d]/82 hover:bg-[#162740]/90 active:scale-[0.98] border border-white/22 border-b-[3px] short:border-b-2 border-b-[#070d16] text-white font-display font-semibold text-xs sm:text-sm short:text-xs tracking-[0.08em] short:tracking-[0.06em] flex items-center justify-center gap-1.5 shadow-[0_8px_20px_rgba(7,16,30,0.42)] transition-all whitespace-nowrap cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Award, { className: "w-3.5 h-3.5 text-amber-300 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "CREDITS" })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 									type: "button",
-									onClick: () => {
-										setConfirmDeleteId(null);
-										setShowNewWorldPanel(true);
-									},
-									className: "inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-3.5 h-3.5 stroke-[2.5]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "New World" })]
-								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "w-[82px] shrink-0",
-									"aria-hidden": "true"
-								})
-							]
-						}),
-						worldLoadError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							role: "alert",
-							className: "flex items-start justify-between gap-2.5 p-2.5 rounded bg-rose-950/75 border border-rose-500/35 text-xs text-rose-100 shrink-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								className: "flex items-start gap-2 min-w-0",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-4 h-4 text-rose-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-									className: "leading-snug",
-									children: worldLoadError
+									onClick: onOpenAccount,
+									className: "bv-menu-account mt-0.5 short:mt-0 h-[36px] short:h-[34px] px-4 short:px-3.5 rounded-md bg-[#0c141f]/78 hover:bg-[#162436]/92 active:scale-[0.98] border border-white/18 text-slate-200 font-medium text-xs flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserCheck, { className: "w-3.5 h-3.5 text-emerald-400 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "truncate",
+										children: usernameLabel ? `Account · ${usernameLabel}` : "Sign In for Multiplayer"
+									})]
 								})]
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: onDismissWorldError,
-								"aria-label": "Dismiss error",
-								className: "p-1 rounded hover:bg-rose-900/70 text-rose-200 cursor-pointer shrink-0",
-								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, { className: "w-3.5 h-3.5" })
-							})]
-						}),
-						showNewWorldPanel ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "p-3.5 sm:p-4 rounded bg-[#09101a] border border-white/12 space-y-3 overflow-y-auto",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-1",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-										htmlFor: "bv-world-name",
-										className: "block text-xs font-semibold text-slate-200",
-										children: "World Name"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-										id: "bv-world-name",
-										type: "text",
-										maxLength: 40,
-										placeholder: `World ${worlds.length + 1}`,
-										value: worldName,
-										onChange: (e) => setWorldName(e.target.value),
-										className: "w-full px-3 py-2.5 rounded bg-[#111a27] border border-white/12 text-xs sm:text-sm text-white placeholder-slate-400 outline-none focus:border-emerald-400"
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "space-y-1.5",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex items-center justify-between gap-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-xs font-semibold text-slate-200",
-												children: "Game Mode"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "text-[11px] text-slate-400",
-												children: "Creates an independent world · existing worlds stay saved"
-											})]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "grid grid-cols-2 gap-2",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-												type: "button",
-												onClick: () => setSelectedMode("survival"),
-												className: `py-2.5 px-3 min-h-[40px] rounded text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${selectedMode === "survival" ? "bg-emerald-500 text-slate-950" : "bg-[#1a2433] text-slate-300 hover:bg-[#233145]"}`,
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Survival" })]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-												type: "button",
-												onClick: () => setSelectedMode("creative"),
-												className: `py-2.5 px-3 min-h-[40px] rounded text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${selectedMode === "creative" ? "bg-amber-400 text-slate-950" : "bg-[#1a2433] text-slate-300 hover:bg-[#233145]"}`,
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Feather, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Creative" })]
-											})]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-											className: "text-[11px] text-slate-300 leading-snug",
-											children: MODE_DESCRIPTIONS[selectedMode]
-										})
-									]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex flex-col sm:flex-row sm:items-end gap-2.5",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex-1 min-w-0 space-y-1",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
-											htmlFor: "bv-world-seed",
-											className: "block text-xs font-semibold text-slate-200",
-											children: "Optional Seed"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
-											id: "bv-world-seed",
-											type: "text",
-											inputMode: "numeric",
-											placeholder: "Leave blank for random (e.g. 42088)",
-											value: seedText,
-											onChange: (e) => setSeedText(e.target.value),
-											className: "w-full px-3 py-2.5 rounded bg-[#111a27] border border-white/12 text-xs text-white placeholder-slate-400 outline-none focus:border-emerald-400 font-mono-num"
-										})]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-										type: "button",
-										onClick: handleStartNew,
-										className: "px-5 py-2.5 min-h-[40px] rounded bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer",
-										children: "Create & Play"
-									})]
-								})
-							]
-						}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							className: "overflow-y-auto space-y-2 pr-0.5 flex-1 min-h-0",
-							children: worlds.map((world) => {
-								const mode = normalizeGameMode(world.gameMode);
-								const isActive = world.id === activeWorldId;
-								const isConfirmingDelete = confirmDeleteId === world.id;
-								return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: `flex items-center gap-3 p-2.5 rounded-md border transition-colors ${world.corrupted ? "bg-rose-950/35 border-rose-500/35" : isActive ? "bg-[#122033] border-emerald-500/40" : "bg-[#0b131f] border-white/10 hover:border-white/22"}`,
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "w-24 sm:w-28 aspect-video rounded overflow-hidden bg-[#060b12] border border-white/10 shrink-0",
-											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WorldPreviewThumb, { world })
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "flex-1 min-w-0 space-y-0.5",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "flex items-baseline gap-2 min-w-0",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "font-display font-bold text-sm sm:text-base text-white truncate",
-													children: world.name
-												}), isActive && !world.corrupted && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-													className: "text-[10px] font-semibold text-emerald-300 shrink-0",
-													children: "Last Played"
-												})]
-											}), world.corrupted ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												className: "text-[11px] text-rose-200 leading-snug line-clamp-2",
-												children: world.errorMessage || "Save data could not be read. Preserved for recovery."
-											}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "text-[11px] sm:text-xs text-slate-300 font-mono-num truncate",
-												children: [
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: mode === "creative" ? "text-amber-300 font-semibold" : "text-emerald-300 font-semibold",
-														children: mode === "creative" ? "Creative" : "Survival"
-													}),
-													" · ",
-													"Day ",
-													world.dayCount,
-													" · Seed ",
-													world.seed
-												]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "text-[10px] sm:text-[11px] text-slate-400 font-mono-num truncate",
-												children: [
-													world.modifiedBlockCount,
-													" blocks edited · ",
-													formatLastPlayed(world.lastPlayedAt),
-													world.source === "backup" ? " · Recovered backup" : ""
-												]
-											})] })]
-										}),
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-											className: "flex items-center gap-1.5 shrink-0",
-											children: isConfirmingDelete ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													onDeleteWorld(world.id);
-													setConfirmDeleteId(null);
-												},
-												className: "px-2.5 py-2 min-h-[36px] rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer",
-												children: "Delete"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => setConfirmDeleteId(null),
-												className: "px-2.5 py-2 min-h-[36px] rounded bg-[#1c283a] hover:bg-[#273750] text-slate-200 text-xs font-semibold whitespace-nowrap cursor-pointer",
-												children: "Cancel"
-											})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-												type: "button",
-												onClick: () => onPlayWorld(world.id),
-												className: `px-3 sm:px-4 py-2 min-h-[36px] rounded text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${world.corrupted ? "bg-amber-400 hover:bg-amber-300 text-slate-950" : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"}`,
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-3.5 h-3.5 fill-current" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: world.corrupted ? "Recover" : "Play" })]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => setConfirmDeleteId(world.id),
-												"aria-label": `Delete ${world.name}`,
-												title: `Delete ${world.name}`,
-												className: "p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded bg-[#1a2433] hover:bg-rose-950/80 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 cursor-pointer transition-colors",
-												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-4 h-4" })
-											})] })
-										})
-									]
-								}, world.id);
 							})
-						})
-					]
+						]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "pointer-events-auto w-full max-w-2xl max-h-full flex flex-col rounded-lg bg-[#0d1624]/94 border border-white/20 p-3.5 sm:p-5 short:p-3 gap-3 short:gap-2 shadow-2xl",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2 border-b border-white/10 pb-2.5 shrink-0",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											if (showNewWorldPanel && hasWorlds) setShowNewWorldPanel(false);
+											else setShowPlayOverlay(false);
+										},
+										className: "inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded bg-[#182538] hover:bg-[#22344f] border border-white/12 text-xs font-semibold text-slate-100 cursor-pointer shrink-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeft, { className: "w-3.5 h-3.5 text-emerald-400" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: showNewWorldPanel && hasWorlds ? "Worlds" : "Back" })]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+										className: "font-display text-sm sm:text-lg font-bold tracking-wider text-white truncate",
+										children: showNewWorldPanel ? "CREATE NEW WORLD" : `SELECT WORLD (${worlds.length})`
+									}),
+									!showNewWorldPanel ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setConfirmDeleteId(null);
+											setShowNewWorldPanel(true);
+										},
+										className: "inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-3.5 h-3.5 stroke-[2.5]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "New World" })]
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "w-[82px] shrink-0",
+										"aria-hidden": "true"
+									})
+								]
+							}),
+							worldLoadError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								role: "alert",
+								className: "flex items-start justify-between gap-2.5 p-2.5 rounded bg-rose-950/75 border border-rose-500/35 text-xs text-rose-100 shrink-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-start gap-2 min-w-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TriangleAlert, { className: "w-4 h-4 text-rose-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "leading-snug",
+										children: worldLoadError
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: onDismissWorldError,
+									"aria-label": "Dismiss error",
+									className: "p-1 rounded hover:bg-rose-900/70 text-rose-200 cursor-pointer shrink-0",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X$1, { className: "w-3.5 h-3.5" })
+								})]
+							}),
+							showNewWorldPanel ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "p-3.5 sm:p-4 short:p-3 rounded bg-[#09101a] border border-white/12 space-y-3 short:space-y-2 overflow-y-auto touch-pan-y",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "space-y-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+											htmlFor: "bv-world-name",
+											className: "block text-xs font-semibold text-slate-200",
+											children: "World Name"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+											id: "bv-world-name",
+											type: "text",
+											maxLength: 40,
+											placeholder: `World ${worlds.length + 1}`,
+											value: worldName,
+											onChange: (e) => setWorldName(e.target.value),
+											className: "w-full px-3 py-2.5 rounded bg-[#111a27] border border-white/12 text-xs sm:text-sm text-white placeholder-slate-400 outline-none focus:border-emerald-400"
+										})]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "space-y-1.5",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex items-center justify-between gap-2",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-xs font-semibold text-slate-200",
+													children: "Game Mode"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "text-[11px] text-slate-400",
+													children: "Creates an independent world · existing worlds stay saved"
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "grid grid-cols-2 gap-2",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => setSelectedMode("survival"),
+													className: `py-2.5 px-3 min-h-[40px] rounded text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${selectedMode === "survival" ? "bg-emerald-500 text-slate-950" : "bg-[#1a2433] text-slate-300 hover:bg-[#233145]"}`,
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shield, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Survival" })]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => setSelectedMode("creative"),
+													className: `py-2.5 px-3 min-h-[40px] rounded text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${selectedMode === "creative" ? "bg-amber-400 text-slate-950" : "bg-[#1a2433] text-slate-300 hover:bg-[#233145]"}`,
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Feather, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Creative" })]
+												})]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												className: "text-[11px] text-slate-300 leading-snug",
+												children: MODE_DESCRIPTIONS[selectedMode]
+											})
+										]
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex flex-col sm:flex-row sm:items-end gap-2.5",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "flex-1 min-w-0 space-y-1",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("label", {
+												htmlFor: "bv-world-seed",
+												className: "block text-xs font-semibold text-slate-200",
+												children: "Optional Seed"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+												id: "bv-world-seed",
+												type: "text",
+												inputMode: "numeric",
+												placeholder: "Leave blank for random (e.g. 42088)",
+												value: seedText,
+												onChange: (e) => setSeedText(e.target.value),
+												className: "w-full px-3 py-2.5 rounded bg-[#111a27] border border-white/12 text-xs text-white placeholder-slate-400 outline-none focus:border-emerald-400 font-mono-num"
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: handleStartNew,
+											className: "px-5 py-2.5 min-h-[40px] rounded bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-slate-950 text-xs sm:text-sm font-bold whitespace-nowrap cursor-pointer",
+											children: "Create & Play"
+										})]
+									})
+								]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "overflow-y-auto touch-pan-y space-y-2 pr-0.5 flex-1 min-h-0",
+								children: worlds.map((world) => {
+									const mode = normalizeGameMode(world.gameMode);
+									const isActive = world.id === activeWorldId;
+									const isConfirmingDelete = confirmDeleteId === world.id;
+									return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: `flex items-center gap-3 p-2.5 rounded-md border transition-colors ${world.corrupted ? "bg-rose-950/35 border-rose-500/35" : isActive ? "bg-[#122033] border-emerald-500/40" : "bg-[#0b131f] border-white/10 hover:border-white/22"}`,
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+												className: "w-24 sm:w-28 aspect-video rounded overflow-hidden bg-[#060b12] border border-white/10 shrink-0",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WorldPreviewThumb, { world })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex-1 min-w-0 space-y-0.5",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "flex items-baseline gap-2 min-w-0",
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "font-display font-bold text-sm sm:text-base text-white truncate",
+														children: world.name
+													}), isActive && !world.corrupted && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "text-[10px] font-semibold text-emerald-300 shrink-0",
+														children: "Last Played"
+													})]
+												}), world.corrupted ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+													className: "text-[11px] text-rose-200 leading-snug line-clamp-2",
+													children: world.errorMessage || "Save data could not be read. Preserved for recovery."
+												}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "text-[11px] sm:text-xs text-slate-300 font-mono-num truncate",
+													children: [
+														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+															className: mode === "creative" ? "text-amber-300 font-semibold" : "text-emerald-300 font-semibold",
+															children: mode === "creative" ? "Creative" : "Survival"
+														}),
+														" · ",
+														"Day ",
+														world.dayCount,
+														" · Seed ",
+														world.seed
+													]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: "text-[10px] sm:text-[11px] text-slate-400 font-mono-num truncate",
+													children: [
+														world.modifiedBlockCount,
+														" blocks edited · ",
+														formatLastPlayed(world.lastPlayedAt),
+														world.source === "backup" ? " · Recovered backup" : ""
+													]
+												})] })]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+												className: "flex items-center gap-1.5 shrink-0",
+												children: isConfirmingDelete ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => {
+														onDeleteWorld(world.id);
+														setConfirmDeleteId(null);
+													},
+													className: "px-2.5 py-2 min-h-[36px] rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer",
+													children: "Delete"
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setConfirmDeleteId(null),
+													className: "px-2.5 py-2 min-h-[36px] rounded bg-[#1c283a] hover:bg-[#273750] text-slate-200 text-xs font-semibold whitespace-nowrap cursor-pointer",
+													children: "Cancel"
+												})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+													type: "button",
+													onClick: () => onPlayWorld(world.id),
+													className: `px-3 sm:px-4 py-2 min-h-[36px] rounded text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${world.corrupted ? "bg-amber-400 hover:bg-amber-300 text-slate-950" : "bg-emerald-500 hover:bg-emerald-400 text-slate-950"}`,
+													children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-3.5 h-3.5 fill-current" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: world.corrupted ? "Recover" : "Play" })]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setConfirmDeleteId(world.id),
+													"aria-label": `Delete ${world.name}`,
+													title: `Delete ${world.name}`,
+													className: "p-2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded bg-[#1a2433] hover:bg-rose-950/80 border border-white/10 hover:border-rose-500/40 text-slate-300 hover:text-rose-300 cursor-pointer transition-colors",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-4 h-4" })
+												})] })
+											})
+										]
+									}, world.id);
+								})
+							})
+						]
+					})
 				})
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "relative z-10 text-center pb-0.5 select-none",
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("footer", {
+				className: "relative z-10 shrink-0 text-center pt-1 short:pt-0 pb-0.5 select-none",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-					className: "text-xs font-semibold tracking-[0.22em] text-white/90",
+					className: "inline-block text-xs leading-tight font-semibold tracking-[0.22em] text-white/90",
 					style: { textShadow: "0 2px 8px rgba(8, 18, 34, 0.8)" },
 					children: "BLOCKVERSE V2.0"
 				})
@@ -167825,8 +167830,13 @@ var MultiplayerClient = class {
 				}
 				if (gen !== this.presenceGeneration) return;
 				let room = null;
-				for (let attempt = 0; attempt < 2; attempt++) {
-					const idToken = await getFreshIdToken(attempt > 0);
+				const retryDelays = [
+					400,
+					1e3,
+					2e3
+				];
+				for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+					const idToken = await getFreshIdToken(false);
 					if (gen !== this.presenceGeneration) return;
 					try {
 						room = await this.requireClient().joinOrCreate("lobby_presence", {
@@ -167835,8 +167845,9 @@ var MultiplayerClient = class {
 						});
 						break;
 					} catch (err) {
-						if (attempt === 0 && this.isSeatReservationExpired(err)) {
-							await new Promise((res) => setTimeout(res, 350));
+						if (attempt < retryDelays.length && this.isSeatReservationExpired(err)) {
+							await new Promise((res) => setTimeout(res, retryDelays[attempt]));
+							if (gen !== this.presenceGeneration) return;
 							continue;
 						}
 						throw err;
@@ -167849,6 +167860,12 @@ var MultiplayerClient = class {
 					return;
 				}
 				this.presenceRoom = room;
+				room.onDrop(() => {
+					if (this.presenceRoom === room) this.presenceRoom = null;
+				});
+				room.onLeave(() => {
+					if (this.presenceRoom === room) this.presenceRoom = null;
+				});
 				room.onStateChange((state) => {
 					const onlineMap = state?.online;
 					if (!onlineMap) return;
@@ -167898,8 +167915,13 @@ var MultiplayerClient = class {
 		this.callbacks = callbacks;
 		const roomName = params.isPublic ? "public_server" : "private_world";
 		let room = null;
-		for (let attempt = 0; attempt < 2; attempt++) {
-			const idToken = await getFreshIdToken(attempt > 0);
+		const retryDelays = [
+			400,
+			1e3,
+			2e3
+		];
+		for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+			const idToken = await getFreshIdToken(false);
 			try {
 				room = await this.requireClient().joinOrCreate(roomName, {
 					idToken,
@@ -167926,8 +167948,8 @@ var MultiplayerClient = class {
 				});
 				break;
 			} catch (err) {
-				if (attempt === 0 && this.isSeatReservationExpired(err)) {
-					await new Promise((res) => setTimeout(res, 400));
+				if (attempt < retryDelays.length && this.isSeatReservationExpired(err)) {
+					await new Promise((res) => setTimeout(res, retryDelays[attempt]));
 					continue;
 				}
 				throw err;
@@ -168110,8 +168132,15 @@ var MultiplayerClient = class {
 			6e3
 		]) {
 			await new Promise((res) => setTimeout(res, d));
+			if (!this.reconnecting || this.worldRoom !== oldRoom) return;
 			try {
 				const rejoined = await this.requireClient().reconnect(oldRoom.reconnectionToken);
+				if (!this.reconnecting || this.worldRoom !== oldRoom) {
+					try {
+						await rejoined.leave(true);
+					} catch {}
+					return;
+				}
 				this.attachRoomListeners(rejoined);
 				this.worldRoom = rejoined;
 				this.reconnecting = false;
@@ -168122,8 +168151,11 @@ var MultiplayerClient = class {
 				if (this.isSeatReservationExpired(err)) break;
 			}
 		}
-		this.reconnecting = false;
-		this.callbacks.onConnectionState?.("disconnected");
+		if (this.worldRoom === oldRoom) {
+			this.reconnecting = false;
+			this.worldRoom = null;
+			this.callbacks.onConnectionState?.("disconnected");
+		}
 	}
 	sendMove(pkt) {
 		if (!this.worldRoom) return;
@@ -168260,12 +168292,11 @@ var MultiplayerClient = class {
 			this.syncTimer = null;
 		}
 		this.reconnecting = false;
-		if (this.worldRoom) {
-			try {
-				await this.worldRoom.leave(true);
-			} catch {}
-			this.worldRoom = null;
-		}
+		const oldRoom = this.worldRoom;
+		this.worldRoom = null;
+		if (oldRoom) try {
+			await oldRoom.leave(true);
+		} catch {}
 		this.sendPresenceStatus("online", "");
 	}
 	async dispose() {

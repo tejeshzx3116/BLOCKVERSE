@@ -168,7 +168,7 @@ sharedTeamRegistry.setHooks({
 export class WorldRoom extends Room<{ state: WorldRoomState }> {
   maxClients = 24;
   autoDispose = true;
-  seatReservationTimeout = 45;
+  seatReservationTimeout = 60;
 
   // Authoritative sparse world block edits ("x,y,z" -> blockId) per dimension
   protected modifiedBlocks = new Map<string, number>();
