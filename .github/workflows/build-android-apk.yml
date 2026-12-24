@@ -58,34 +58,49 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
-            echo "::error::Missing required GitHub secret GOOGLE_SERVICES_JSON. Download google-services.json from Firebase Console (package com.teanjugames.blockverse with SHA-1/SHA-256 registered) and store it (raw JSON or base64) in repository secret GOOGLE_SERVICES_JSON."
-            exit 1
-          fi
-          TARGET="android/app/google-services.json"
-          if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '^{'; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > "$TARGET"
-          else
-            printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > "$TARGET"
-          fi
           node -e "
             const fs = require('fs');
-            const cfg = JSON.parse(fs.readFileSync('android/app/google-services.json', 'utf8'));
+            const rawInput = process.env.GOOGLE_SERVICES_JSON || '';
+            const cleaned = rawInput.replace(/^\uFEFF/, '').trim();
+            if (!cleaned) {
+              console.error('::error::Missing required GitHub secret GOOGLE_SERVICES_JSON. Download google-services.json from Firebase Console (package com.teanjugames.blockverse with SHA-1/SHA-256 registered) and store it (raw JSON or base64) in repository secret GOOGLE_SERVICES_JSON.');
+              process.exit(1);
+            }
+            let jsonText;
+            if (cleaned.startsWith('{')) {
+              jsonText = cleaned;
+            } else {
+              const b64 = cleaned.replace(/\s+/g, '');
+              if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) {
+                console.error('::error::GOOGLE_SERVICES_JSON is neither valid raw JSON nor valid base64-encoded JSON.');
+                process.exit(1);
+              }
+              jsonText = Buffer.from(b64, 'base64').toString('utf8').replace(/^\uFEFF/, '').trim();
+            }
+            let cfg;
+            try {
+              cfg = JSON.parse(jsonText);
+            } catch (err) {
+              console.error('::error::Failed to parse GOOGLE_SERVICES_JSON as JSON (' + err.message + '). Ensure the secret contains the full contents of google-services.json (raw or base64).');
+              process.exit(1);
+            }
             const clients = Array.isArray(cfg.client) ? cfg.client : [];
             const match = clients.find(c => c?.client_info?.android_client_info?.package_name === 'com.teanjugames.blockverse');
             if (!match) {
-              console.error('::error::google-services.json does not contain an Android client for com.teanjugames.blockverse');
+              console.error('::error::google-services.json does not contain an Android client for com.teanjugames.blockverse.');
               process.exit(1);
             }
             const oauthClients = Array.isArray(match.oauth_client) ? match.oauth_client : [];
-            const hasWebClient = oauthClients.some(o => o?.client_type === 3);
-            const hasAndroidClient = oauthClients.some(o => o?.client_type === 1);
+            const hasWebClient = oauthClients.some(o => o?.client_type === 3 && Boolean(o?.client_id));
+            const hasAndroidClient = oauthClients.some(o => o?.client_type === 1 && Boolean(o?.client_id));
             if (!hasWebClient) {
-              console.error('::warning::google-services.json has no Web OAuth client (client_type 3). Enable Google Sign-In in Firebase Authentication and re-download google-services.json.');
+              console.error('::error::google-services.json has no Web OAuth client (client_type 3). Enable Google Sign-In in Firebase Authentication, re-download google-services.json, and update secret GOOGLE_SERVICES_JSON (otherwise default_web_client_id stays WILL_BE_OVERRIDDEN).');
+              process.exit(1);
             }
             if (!hasAndroidClient) {
-              console.error('::warning::google-services.json has no Android OAuth client (client_type 1). Add your APK signing SHA-1 fingerprint in Firebase Console and re-download google-services.json.');
+              console.error('::warning::google-services.json has no Android OAuth client (client_type 1). Add your APK signing SHA-1/SHA-256 fingerprints in Firebase Console and re-download google-services.json.');
             }
+            fs.writeFileSync('android/app/google-services.json', JSON.stringify(cfg, null, 2) + '\n', 'utf8');
             console.log('Validated google-services.json for com.teanjugames.blockverse (webOAuth:', hasWebClient, 'androidOAuth:', hasAndroidClient, ')');
           "
 
