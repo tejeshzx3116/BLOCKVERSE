@@ -10,6 +10,7 @@ interface PresenceAuth {
 
 export class LobbyPresenceRoom extends Room<{ state: LobbyPresenceState }> {
   maxClients = 500;
+  seatReservationTimeout = 45;
   private uidToSession = new Map<string, string>();
   private inviteLimiter = new RateLimiter(5, 0.5);
 

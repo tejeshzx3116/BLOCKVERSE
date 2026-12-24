@@ -26,6 +26,13 @@ import {
   shouldClearSpiderDaytimeAggro,
   SPIDER_RETALIATION_SECONDS,
 } from './mobs/spiderRules';
+import {
+  buildTeleportCandidateOffsets,
+  ENDERMAN_TELEPORT_COOLDOWN_MAX,
+  ENDERMAN_TELEPORT_COOLDOWN_MIN,
+  isEndermanTeleportSpotSafe,
+  shouldEndermanTeleportOnHit,
+} from './mobs/endermanRules';
 import { AddonMobDef } from './addons';
 import { shouldMobTargetPlayer, shouldSpawnHostileMobs } from './gameModeRules';
 import { BiomeType, BlockType, GameMode, GraphicsQuality, ItemId } from './types';
@@ -84,6 +91,8 @@ export interface Creature {
   attackCooldown: number;
   soundTimer: number;
   hurtFlash: number;
+  teleportFadeTimer?: number;
+  pendingTeleport?: boolean;
   onGround: boolean;
   isClimbing: boolean;
   isBurning: boolean;
@@ -153,6 +162,7 @@ export interface CreatureDamageResult {
   dropCount: number;
   xp: number;
   name: string;
+  teleported?: boolean;
 }
 
 export interface CreatureInteractResult {
@@ -922,7 +932,8 @@ export class CreatureManager {
     creature: Creature,
     dmg: number,
     attackerPos: THREE.Vector3,
-    fromPlayer = true
+    fromPlayer = true,
+    world?: VoxelWorld
   ): CreatureDamageResult {
     creature.hp -= dmg;
     creature.hurtFlash = 0.28;
@@ -969,6 +980,22 @@ export class CreatureManager {
     } else if (creature.kind === 'endermen' && fromPlayer) {
       creature.angryTimer = 35;
       updateMobRigFace(creature.rig, 'endermen', creature.variant, 'angry');
+      if (
+        creature.hp > 0 &&
+        shouldEndermanTeleportOnHit({
+          isAlive: true,
+          fromPlayer,
+          cooldownRemaining: this.teleportCooldowns.get(creature.id) ?? 0,
+          roll: Math.random(),
+        })
+      ) {
+        if (world) {
+          const didBlink = this.tryTeleportCreature(creature, attackerPos, world);
+          if (didBlink) creature.pendingTeleport = false;
+        } else {
+          creature.pendingTeleport = true;
+        }
+      }
     } else if (
       creature.kind === 'polar_bear' ||
       (creature.kind === 'panda' && creature.variant === 'aggressive') ||
@@ -1047,6 +1074,9 @@ export class CreatureManager {
       dropCount: 0,
       xp: 0,
       name: creature.name,
+      teleported:
+        creature.kind === 'endermen' &&
+        ((creature.teleportFadeTimer ?? 0) > 0.22 || Boolean(creature.pendingTeleport)),
     };
   }
 
@@ -1434,6 +1464,22 @@ export class CreatureManager {
 
       c.animTime += dt * this.addonWalkSpeedMult;
       if (c.hurtFlash > 0) c.hurtFlash = Math.max(0, c.hurtFlash - dt);
+      if (c.teleportFadeTimer && c.teleportFadeTimer > 0) {
+        c.teleportFadeTimer = Math.max(0, c.teleportFadeTimer - dt);
+        const tNorm = 1 - Math.min(1, c.teleportFadeTimer / 0.28);
+        const eased = 0.25 + 0.75 * (1 - Math.pow(1 - tNorm, 3));
+        const baseScale = c.isBaby ? 0.56 : 1;
+        c.rig.visualRoot.scale.set(baseScale * eased, baseScale * (1.2 - 0.2 * eased), baseScale * eased);
+        if (c.teleportFadeTimer <= 0) {
+          c.rig.visualRoot.scale.setScalar(baseScale);
+        }
+      }
+      if (c.pendingTeleport && c.hp > 0) {
+        c.pendingTeleport = false;
+        if (this.tryTeleportCreature(c, playerPos, world)) {
+          callbacks.onCreatureSound('endermen');
+        }
+      }
       if (c.attackCooldown > 0) c.attackCooldown -= dt;
       if (c.rangedCooldown > 0) c.rangedCooldown -= dt;
       if (c.angryTimer > 0) {
@@ -1795,16 +1841,6 @@ export class CreatureManager {
             callbacks.onCreatureSound('boarox');
           }
         } else {
-          // Endermen tactical short-range blink!
-          if (
-            c.profile.teleports &&
-            dist > 4.2 &&
-            dist < 24 &&
-            (this.teleportCooldowns.get(c.id) ?? 0) <= 0
-          ) {
-            this.tryTeleportCreature(c, playerPos, world);
-            callbacks.onCreatureSound('endermen');
-          }
           if (c.ramTimer > 0) c.ramTimer -= dt;
           desiredVX = _toPlayer.x * inv * c.profile.chaseSpeed;
           desiredVZ = _toPlayer.z * inv * c.profile.chaseSpeed;
@@ -2024,24 +2060,68 @@ export class CreatureManager {
     }
   }
 
-  private tryTeleportCreature(c: Creature, playerPos: THREE.Vector3, world: VoxelWorld) {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const ang = Math.random() * Math.PI * 2;
-      const dist = 3.2 + Math.random() * 3.8;
-      const tx = playerPos.x + Math.cos(ang) * dist;
-      const tz = playerPos.z + Math.sin(ang) * dist;
-      if (!world.isChunkLoadedAt(tx, tz)) continue;
+  private tryTeleportCreature(
+    c: Creature,
+    anchorPos: THREE.Vector3,
+    world: VoxelWorld
+  ): boolean {
+    const baseAngle = Math.atan2(c.position.z - anchorPos.z, c.position.x - anchorPos.x);
+    const seed = Math.floor(c.id * 9973 + performance.now() * 13);
+    const offsets = buildTeleportCandidateOffsets(baseAngle, seed);
+
+    for (const off of offsets) {
+      const tx = anchorPos.x + off.dx;
+      const tz = anchorPos.z + off.dz;
+      const bx = Math.floor(tx);
+      const bz = Math.floor(tz);
+      const loaded = world.isChunkLoadedAt(tx, tz);
+      if (!loaded) continue;
+
       const ty = this.findSafeSpawnY(world, tx, tz, c.profile);
-      if (ty !== null) {
-        this.spawnFxBurst(c.position, 0xc084fc, 6);
-        c.position.set(tx, ty, tz);
-        c.rig.root.position.copy(c.position);
-        this.spawnFxBurst(c.position, 0xe879f9, 6);
-        this.teleportCooldowns.set(c.id, 3.8 + Math.random() * 2.4);
-        return;
-      }
+      if (ty === null) continue;
+
+      const by = Math.floor(ty);
+      const support = world.getBlock(bx, by - 1, bz);
+      const b0 = world.getBlock(bx, by, bz);
+      const b1 = world.getBlock(bx, by + 1, bz);
+      const b2 = world.getBlock(bx, by + 2, bz);
+
+      const safe = isEndermanTeleportSpotSafe({
+        chunkLoaded: loaded,
+        supportSolid: isBlockSolid(support),
+        supportIsLiquid: isBlockLiquid(support) || support === BlockType.LAVA || support === BlockType.WATER,
+        feetClear: !isBlockSolid(b0) && !isBlockLiquid(b0) && b0 !== BlockType.LAVA,
+        torsoClear: !isBlockSolid(b1) && !isBlockLiquid(b1) && b1 !== BlockType.LAVA,
+        headClear: !isBlockSolid(b2) && !isBlockLiquid(b2) && b2 !== BlockType.LAVA,
+      });
+
+      if (!safe) continue;
+
+      // Departure burst (deep violet + bright magenta warp particles)
+      this.spawnFxBurst(c.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0x6d28d9, 10);
+      this.spawnFxBurst(c.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0xe879f9, 8);
+
+      c.position.set(bx + 0.5, by, bz + 0.5);
+      c.velocity.set(0, 0, 0);
+      c.onGround = true;
+      c.yaw = Math.atan2(anchorPos.x - c.position.x, anchorPos.z - c.position.z);
+      c.rig.root.position.copy(c.position);
+      c.rig.root.rotation.y = c.yaw;
+      c.teleportFadeTimer = 0.28;
+
+      // Arrival burst + cooldown gate
+      this.spawnFxBurst(c.position.clone().add(new THREE.Vector3(0, 1.2, 0)), 0xa855f7, 10);
+      this.spawnFxBurst(c.position.clone().add(new THREE.Vector3(0, 1.8, 0)), 0xf5d0fe, 8);
+      const cd =
+        ENDERMAN_TELEPORT_COOLDOWN_MIN +
+        Math.random() * (ENDERMAN_TELEPORT_COOLDOWN_MAX - ENDERMAN_TELEPORT_COOLDOWN_MIN);
+      this.teleportCooldowns.set(c.id, cd);
+      return true;
     }
-    this.teleportCooldowns.set(c.id, 2.2);
+
+    // No safe spot available: keep Enderman right where it is with a brief retry cooldown
+    this.teleportCooldowns.set(c.id, 1.8);
+    return false;
   }
 
   private shouldAttackPlayer(

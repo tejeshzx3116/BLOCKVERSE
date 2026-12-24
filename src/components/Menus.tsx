@@ -541,7 +541,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           className="text-xs font-semibold tracking-[0.22em] text-white/90"
           style={{ textShadow: '0 2px 8px rgba(8, 18, 34, 0.8)' }}
         >
-          BLOCKVERSE v1.0
+          BLOCKVERSE V2.0
         </span>
       </div>
     </div>

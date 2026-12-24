@@ -50,6 +50,7 @@ interface TierSpec {
   mineMult: number;
   swordDmg: number;
   axeDmg: number;
+  spearDmg: number;
   durability: number;
   armorMult: number;
   primary: string;
@@ -59,12 +60,13 @@ interface TierSpec {
 const PROGRESSION_TIERS: TierSpec[] = [
   {
     key: 'wooden',
-    label: 'Wood',
+    label: 'Wooden',
     tier: 1,
     rarity: 'common',
     mineMult: 2.2,
     swordDmg: 5,
     axeDmg: 4,
+    spearDmg: 5,
     durability: 60,
     armorMult: 1,
     primary: '#b88649',
@@ -78,10 +80,25 @@ const PROGRESSION_TIERS: TierSpec[] = [
     mineMult: 3.6,
     swordDmg: 7,
     axeDmg: 6,
+    spearDmg: 6,
     durability: 132,
     armorMult: 1.5,
     primary: '#94a3b8',
     accent: '#64748b',
+  },
+  {
+    key: 'copper',
+    label: 'Copper',
+    tier: 2,
+    rarity: 'common',
+    mineMult: 4.4,
+    swordDmg: 8,
+    axeDmg: 7,
+    spearDmg: 7,
+    durability: 190,
+    armorMult: 1.8,
+    primary: '#d47f45',
+    accent: '#8a4522',
   },
   {
     key: 'iron',
@@ -91,6 +108,7 @@ const PROGRESSION_TIERS: TierSpec[] = [
     mineMult: 5.2,
     swordDmg: 9,
     axeDmg: 8,
+    spearDmg: 9,
     durability: 250,
     armorMult: 2.2,
     primary: '#e2e8f0',
@@ -98,12 +116,13 @@ const PROGRESSION_TIERS: TierSpec[] = [
   },
   {
     key: 'gold',
-    label: 'Gold',
+    label: 'Golden',
     tier: 4,
     rarity: 'rare',
     mineMult: 7.4,
     swordDmg: 8,
     axeDmg: 7,
+    spearDmg: 8,
     durability: 95,
     armorMult: 1.8,
     primary: '#facc15',
@@ -117,10 +136,25 @@ const PROGRESSION_TIERS: TierSpec[] = [
     mineMult: 8.5,
     swordDmg: 12,
     axeDmg: 10,
+    spearDmg: 11,
     durability: 640,
     armorMult: 3.1,
     primary: '#38bdf8',
     accent: '#0284c7',
+  },
+  {
+    key: 'inferoid',
+    label: 'Inferoid',
+    tier: 6,
+    rarity: 'legendary',
+    mineMult: 10.8,
+    swordDmg: 16,
+    axeDmg: 14,
+    spearDmg: 15,
+    durability: 2048,
+    armorMult: 4.2,
+    primary: '#261c22',
+    accent: '#f97316',
   },
   {
     key: 'crystal',
@@ -130,6 +164,7 @@ const PROGRESSION_TIERS: TierSpec[] = [
     mineMult: 11.5,
     swordDmg: 16,
     axeDmg: 13,
+    spearDmg: 14,
     durability: 1200,
     armorMult: 4.0,
     primary: '#c084fc',
@@ -215,18 +250,56 @@ export function buildGearItems(): Record<string, ItemDefinition> {
       name: `${t.label} Sword`,
       category: 'weapons',
       rarity: t.rarity,
-      description: `Tier ${t.tier} melee blade dealing ${t.swordDmg} combat damage.`,
+      description:
+        t.key === 'inferoid'
+          ? `Volcanic obsidian-alloy blade etched with amber-crimson veins (${t.swordDmg} dmg, ${t.durability} durability).`
+          : `Tier ${t.tier} melee blade dealing ${t.swordDmg} combat damage.`,
       isBlock: false,
       maxStack: 1,
       tier: t.tier,
       toolCategory: 'sword',
-      miningMultiplier: 1.4,
+      miningMultiplier: t.key === 'inferoid' ? 1.9 : 1.4,
       attackDamage: t.swordDmg,
       maxDurability: t.durability,
       iconPrimary: t.primary,
       iconAccent: t.accent,
     };
+
+    if (t.key !== 'crystal') {
+      map[`${t.key}_spear`] = {
+        id: `${t.key}_spear`,
+        name: `${t.label} Spear`,
+        category: 'weapons',
+        rarity: t.rarity,
+        description:
+          t.key === 'inferoid'
+            ? `Forged volcanic polearm with amber-crimson veins (${t.spearDmg} thrust dmg, extended reach & charged lunge).`
+            : `Extended-reach polearm (${t.spearDmg} dmg). Attack for long thrusts or hold Use to charge a forward lunge.`,
+        isBlock: false,
+        maxStack: 1,
+        tier: t.tier,
+        toolCategory: 'spear',
+        miningMultiplier: 1.2,
+        attackDamage: t.spearDmg,
+        maxDurability: t.durability,
+        iconPrimary: t.primary,
+        iconAccent: t.accent,
+      };
+    }
   }
+
+  // Original apex crafting material: Inferoid Ingot
+  map.inferoid_ingot = {
+    id: 'inferoid_ingot',
+    name: 'Inferoid Ingot',
+    category: 'minerals',
+    rarity: 'legendary',
+    description: 'Volcanic obsidian metal laced with glowing amber-crimson veins. Forges the apex Inferoid arsenal.',
+    isBlock: false,
+    maxStack: 64,
+    iconPrimary: '#261c22',
+    iconAccent: '#f97316',
+  };
 
   // Additional Functional Tools
   map.shears = {
@@ -325,20 +398,56 @@ export function buildGearItems(): Record<string, ItemDefinition> {
     iconAccent: '#7c5328',
   };
 
-  map.iron_spear = {
-    id: 'iron_spear',
-    name: 'Iron Spear',
+  // (All 7 Spears and Inferoid Sword are generated in the tier loop above.)
+
+  map.crossbow = {
+    id: 'crossbow',
+    name: 'Crossbow',
     category: 'weapons',
     rarity: 'rare',
-    description: 'Long-reach polearm dealing 11 melee damage.',
+    description: 'Use once to load a bolt, then fire a high-velocity flat-trajectory shot (14 damage).',
     isBlock: false,
     maxStack: 1,
-    tier: 3,
-    toolCategory: 'sword',
+    attackDamage: 14,
+    maxDurability: 385,
+    specialAction: 'crossbow_action',
+    iconPrimary: '#7c5328',
+    iconAccent: '#94a3b8',
+  };
+
+  map.trident = {
+    id: 'trident',
+    name: 'Trident',
+    category: 'weapons',
+    rarity: 'epic',
+    description: 'Three-prong polearm. Attack for long-reach thrusts (11 dmg) or Use to hurl and recall (13 dmg).',
+    isBlock: false,
+    maxStack: 1,
+    tier: 5,
+    toolCategory: 'trident',
+    miningMultiplier: 1.4,
     attackDamage: 11,
-    maxDurability: 240,
-    iconPrimary: '#cbd5e1',
-    iconAccent: '#7c5328',
+    maxDurability: 250,
+    specialAction: 'trident_action',
+    iconPrimary: '#2dd4bf',
+    iconAccent: '#0f766e',
+  };
+
+  map.mace = {
+    id: 'mace',
+    name: 'Mace',
+    category: 'weapons',
+    rarity: 'epic',
+    description: 'Heavy forged hammer (9 base dmg). Striking while falling triggers a devastating Smash Attack!',
+    isBlock: false,
+    maxStack: 1,
+    tier: 5,
+    toolCategory: 'mace',
+    miningMultiplier: 1.3,
+    attackDamage: 9,
+    maxDurability: 500,
+    iconPrimary: '#64748b',
+    iconAccent: '#38bdf8',
   };
 
   map.blast_bomb = {
@@ -497,6 +606,20 @@ export function buildGearItems(): Record<string, ItemDefinition> {
     specialAction: 'ignite_portal',
     iconPrimary: '#f97316',
     iconAccent: '#a855f7',
+  };
+
+  map.void_igniter = {
+    id: 'void_igniter',
+    name: 'Void Igniter',
+    category: 'special',
+    rarity: 'epic',
+    description: 'Strike inside a closed rectangular Rift Obsidian frame to tear open a dimensional rift to the Void.',
+    isBlock: false,
+    maxStack: 1,
+    maxDurability: 48,
+    specialAction: 'ignite_void_portal',
+    iconPrimary: '#4c56a6',
+    iconAccent: '#38bdf8',
   };
 
   map.eye_of_ender = {

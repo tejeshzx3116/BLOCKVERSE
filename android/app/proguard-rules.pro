@@ -19,3 +19,10 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve native Google Sign-In, Credential Manager, and Capacitor Firebase Auth plugin classes
+-keep class io.capawesome.capacitorjs.plugins.firebase.authentication.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.** { *; }
+-keepattributes Signature,InnerClasses,EnclosingMethod

@@ -2313,39 +2313,86 @@ function drawPixelItemIcon(item: string): string {
   if (item === 'stick') {
     for (let i = 0; i < 10; i++) px(3 + i, 12 - i, i % 2 === 0 ? accent : main, 2, 2);
   } else if (item.endsWith('_pickaxe')) {
-    for (let i = 0; i < 9; i++) px(2 + i, 13 - i, '#7c5328', 2, 2);
+    const isInferoid = item.startsWith('inferoid_');
+    for (let i = 0; i < 9; i++) px(2 + i, 13 - i, isInferoid ? '#2c1d22' : '#7c5328', 2, 2);
     px(5, 2, main, 7, 2);
     px(10, 4, main, 3, 2);
     px(12, 6, main, 2, 4);
-    px(4, 3, accent, 2, 1);
-    px(13, 9, accent, 1, 2);
+    px(4, 3, isInferoid ? '#fb923c' : accent, 2, 1);
+    px(13, 9, isInferoid ? '#dc2626' : accent, 1, 2);
+    if (isInferoid) {
+      px(7, 2, '#f97316', 3, 1);
+      px(11, 5, '#ef4444', 1, 2);
+    }
   } else if (item.endsWith('_axe')) {
-    for (let i = 0; i < 10; i++) px(2 + i, 13 - i, '#7c5328', 2, 2);
+    const isInferoid = item.startsWith('inferoid_');
+    for (let i = 0; i < 10; i++) px(2 + i, 13 - i, isInferoid ? '#2c1d22' : '#7c5328', 2, 2);
     px(7, 2, main, 6, 4);
     px(9, 6, main, 4, 3);
-    px(12, 3, accent, 2, 5);
+    px(12, 3, isInferoid ? '#fb923c' : accent, 2, 5);
+    if (isInferoid) {
+      px(8, 3, '#f97316', 2, 1);
+      px(10, 6, '#dc2626', 2, 1);
+    }
   } else if (item.endsWith('_shovel')) {
-    for (let i = 0; i < 8; i++) px(2 + i, 13 - i, '#7c5328', 2, 2);
+    const isInferoid = item.startsWith('inferoid_');
+    for (let i = 0; i < 8; i++) px(2 + i, 13 - i, isInferoid ? '#2c1d22' : '#7c5328', 2, 2);
     px(9, 2, main, 5, 5);
-    px(10, 1, accent, 4, 1);
-    px(13, 3, accent, 1, 4);
+    px(10, 1, isInferoid ? '#fb923c' : accent, 4, 1);
+    px(13, 3, isInferoid ? '#dc2626' : accent, 1, 4);
+    if (isInferoid) px(11, 3, '#f97316', 1, 3);
   } else if (item.endsWith('_hoe')) {
-    for (let i = 0; i < 9; i++) px(2 + i, 13 - i, '#7c5328', 2, 2);
+    const isInferoid = item.startsWith('inferoid_');
+    for (let i = 0; i < 9; i++) px(2 + i, 13 - i, isInferoid ? '#2c1d22' : '#7c5328', 2, 2);
     px(6, 2, main, 7, 2);
     px(11, 4, main, 2, 3);
-    px(5, 3, accent, 2, 1);
-    px(11, 6, accent, 2, 1);
-  } else if (item.endsWith('_sword') || item === 'iron_spear') {
-    px(2, 12, '#6b421c', 2, 2);
-    px(3, 11, '#8c5e30', 2, 2);
-    px(3, 8, accent, 2, 2);
-    px(6, 11, accent, 2, 2);
-    px(4, 9, accent, 3, 3);
+    px(5, 3, isInferoid ? '#fb923c' : accent, 2, 1);
+    px(11, 6, isInferoid ? '#dc2626' : accent, 2, 1);
+    if (isInferoid) px(8, 2, '#f97316', 3, 1);
+  } else if (item.endsWith('_spear')) {
+    const isInferoid = item.startsWith('inferoid_');
+    for (let i = 0; i < 10; i++) {
+      px(1 + i, 14 - i, isInferoid ? '#2c1d22' : i === 4 || i === 5 ? '#4a3019' : '#7c5328', 2, 2);
+    }
+    px(9, 4, isInferoid ? '#f97316' : accent, 3, 3);
+    px(11, 2, main, 3, 3);
+    px(12, 1, main, 3, 2);
+    px(13, 1, isInferoid ? '#fb923c' : '#ffffff', 2, 1);
+    if (isInferoid) px(11, 3, '#dc2626', 2, 1);
+  } else if (item.endsWith('_sword')) {
+    const isInferoid = item.startsWith('inferoid_');
+    px(2, 12, isInferoid ? '#1d141a' : '#6b421c', 2, 2);
+    px(3, 11, isInferoid ? '#2c1d22' : '#8c5e30', 2, 2);
+    px(3, 8, isInferoid ? '#f97316' : accent, 2, 2);
+    px(6, 11, isInferoid ? '#f97316' : accent, 2, 2);
+    px(4, 9, isInferoid ? '#261c22' : accent, 3, 3);
     for (let i = 0; i < 7; i++) {
       px(6 + i, 8 - i, main, 2, 2);
-      px(7 + i, 8 - i, '#ffffff', 1, 1);
+      px(7 + i, 8 - i, isInferoid ? (i % 2 === 0 ? '#fb923c' : '#dc2626') : '#ffffff', 1, 1);
     }
-    px(13, 1, main, 2, 2);
+    px(13, 1, isInferoid ? '#fb923c' : main, 2, 2);
+  } else if (item === 'trident') {
+    for (let i = 0; i < 8; i++) px(3 + i, 12 - i, accent, 2, 2);
+    px(9, 4, main, 4, 2);
+    px(11, 2, main, 2, 4);
+    px(8, 2, main, 1, 3);
+    px(13, 3, main, 1, 3);
+    px(11, 1, '#e0f2fe', 1, 2);
+  } else if (item === 'mace') {
+    for (let i = 0; i < 7; i++) px(2 + i, 13 - i, '#64748b', 2, 2);
+    px(8, 2, '#1e293b', 6, 6);
+    px(9, 3, main, 4, 4);
+    px(10, 4, accent, 2, 2);
+    px(8, 2, '#94a3b8', 2, 1);
+    px(13, 6, '#94a3b8', 1, 2);
+  } else if (item === 'crossbow') {
+    px(3, 8, main, 8, 2);
+    px(2, 9, main, 2, 4);
+    px(8, 3, accent, 2, 10);
+    px(10, 2, accent, 2, 3);
+    px(10, 11, accent, 2, 3);
+    px(6, 3, '#e2e8f0', 1, 10);
+    px(6, 8, '#38bdf8', 5, 1);
   } else if (item.endsWith('_helmet')) {
     px(3, 4, main, 10, 8);
     px(4, 3, main, 8, 2);
@@ -2408,9 +2455,14 @@ function drawPixelItemIcon(item: string): string {
     px(3, 6, accent, 10, 3);
     px(6, 5, '#fef08a', 3, 2);
   } else if (item.endsWith('_ingot')) {
-    px(2, 6, accent, 12, 6);
+    const isInferoid = item === 'inferoid_ingot';
+    px(2, 6, isInferoid ? '#171015' : accent, 12, 6);
     px(3, 5, main, 10, 5);
-    px(4, 5, '#ffffff', 6, 2);
+    px(4, 5, isInferoid ? '#fb923c' : '#ffffff', 6, 2);
+    if (isInferoid) {
+      px(5, 7, '#f97316', 5, 1);
+      px(7, 8, '#dc2626', 4, 2);
+    }
   } else if (item === 'diamond' || item === 'emerald' || item === 'rare_crystal' || item === 'lapis_lazuli') {
     px(6, 2, main, 4, 12);
     px(4, 4, main, 8, 8);
@@ -2515,6 +2567,12 @@ function drawPixelItemIcon(item: string): string {
     px(8, 6, '#f97316', 4, 4);
     px(9, 3, '#a855f7', 4, 4);
     px(10, 4, '#fde047', 2, 2);
+  } else if (item === 'void_igniter') {
+    px(3, 8, '#0f172a', 6, 6);
+    px(4, 9, '#4c56a6', 4, 4);
+    px(8, 5, '#312e81', 4, 5);
+    px(9, 2, '#38bdf8', 3, 4);
+    px(10, 3, '#e0f2fe', 1, 2);
   } else if (item === 'bone_meal') {
     px(4, 5, '#e2e8f0', 8, 8);
     px(5, 4, '#ffffff', 6, 4);

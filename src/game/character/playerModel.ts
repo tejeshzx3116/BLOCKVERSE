@@ -6,6 +6,8 @@ import {
   PlayerAnimState,
   PlayerAppearancePayload,
 } from './cosmeticCatalog';
+import { createHeldItemModel } from '../itemModels3D';
+import { ItemId } from '../types';
 
 export interface PlayerModelHandle {
   root: THREE.Group;
@@ -13,6 +15,7 @@ export interface PlayerModelHandle {
   setUsername: (username: string, speaking?: boolean, muted?: boolean, role?: string) => void;
   setNameVisible: (visible: boolean) => void;
   setHeldItemColor: (hex: string | null) => void;
+  setHeldItem: (itemId: ItemId | null, crossbowLoaded?: boolean) => void;
   updateAnimation: (dt: number, anim: PlayerAnimState, moveSpeed?: number) => void;
   dispose: () => void;
 }
@@ -103,6 +106,7 @@ function makeBox(
   m.position.set(x, y, z);
   m.castShadow = true;
   m.receiveShadow = true;
+  m.renderOrder = 1;
   return m;
 }
 
@@ -252,6 +256,8 @@ export function createPlayerModel(initialAppearance?: PlayerAppearancePayload): 
   );
   heldMesh.visible = false;
   heldItemGroup.add(heldMesh);
+  let heldCustomModel: THREE.Group | null = null;
+  let heldCustomKey = '';
 
   // Special orbiting aura group
   let auraGroup: THREE.Group | null = null;
@@ -281,6 +287,10 @@ export function createPlayerModel(initialAppearance?: PlayerAppearancePayload): 
   let lastActionPhase = 0;
 
   function clearParts() {
+    // Detach heldItemGroup before disposing arm geometry so shared 3D item models are never disposed
+    if (heldItemGroup.parent === rightArmPivot) {
+      rightArmPivot.remove(heldItemGroup);
+    }
     disposeGroupContents(headPivot);
     disposeGroupContents(torsoPivot);
     disposeGroupContents(leftArmPivot);
@@ -643,12 +653,32 @@ export function createPlayerModel(initialAppearance?: PlayerAppearancePayload): 
   }
 
   function setHeldItemColor(hex: string | null) {
+    if (heldCustomModel) {
+      heldItemGroup.remove(heldCustomModel);
+      heldCustomModel = null;
+      heldCustomKey = '';
+    }
     if (!hex) {
       heldMesh.visible = false;
       return;
     }
     heldMesh.visible = true;
     (heldMesh.material as THREE.MeshStandardMaterial).color.set(hex);
+  }
+
+  function setHeldItem(itemId: ItemId | null, crossbowLoaded = false) {
+    const nextKey = itemId === null ? '' : `${String(itemId)}:${crossbowLoaded ? 1 : 0}`;
+    if (nextKey === heldCustomKey) return;
+    heldCustomKey = nextKey;
+    if (heldCustomModel) {
+      heldItemGroup.remove(heldCustomModel);
+      heldCustomModel = null;
+    }
+    heldMesh.visible = false;
+    if (itemId === null) return;
+    const model = createHeldItemModel(itemId, 'third', { crossbowLoaded });
+    heldCustomModel = model;
+    heldItemGroup.add(model);
   }
 
   function updateAnimation(dt: number, anim: PlayerAnimState, moveSpeed = 1) {
@@ -828,6 +858,10 @@ export function createPlayerModel(initialAppearance?: PlayerAppearancePayload): 
   }
 
   function dispose() {
+    if (heldCustomModel) {
+      heldItemGroup.remove(heldCustomModel);
+      heldCustomModel = null;
+    }
     clearParts();
     nameTexture.dispose();
     nameSprite.material.dispose();
@@ -845,6 +879,7 @@ export function createPlayerModel(initialAppearance?: PlayerAppearancePayload): 
     setUsername,
     setNameVisible,
     setHeldItemColor,
+    setHeldItem,
     updateAnimation,
     dispose,
   };

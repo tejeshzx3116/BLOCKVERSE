@@ -13,6 +13,7 @@ import {
 import {
   getFirestore,
   doc,
+  enableNetwork,
   getDocFromServer,
   initializeFirestore,
   memoryLocalCache,
@@ -53,11 +54,25 @@ export interface AuthEnvironmentDiagnostics {
   isBrowser: boolean;
   isIframe: boolean;
   isAndroidChrome: boolean;
+  isAndroidWebView: boolean;
+  isCapacitorNative: boolean;
   sessionStorageAvailable: boolean;
   localStorageAvailable: boolean;
   origin: string;
   hostname: string;
   authDomain: string;
+}
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+  Plugins?: Record<string, unknown>;
+}
+
+function getCapacitorGlobal(): CapacitorGlobal | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { Capacitor?: CapacitorGlobal };
+  return w.Capacitor ?? null;
 }
 
 function testStorage(kind: 'sessionStorage' | 'localStorage'): boolean {
@@ -85,8 +100,31 @@ export function isEmbeddedIframe(): boolean {
   }
 }
 
+export function isCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = getCapacitorGlobal();
+  if (cap && typeof cap.isNativePlatform === 'function') {
+    try {
+      return Boolean(cap.isNativePlatform());
+    } catch {
+      return false;
+    }
+  }
+  const proto = window.location?.protocol || '';
+  return proto === 'capacitor:' || proto === 'ionic:';
+}
+
+export function isAndroidWebView(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (!/Android/i.test(ua)) return false;
+  if (isCapacitorNative()) return true;
+  return /; wv\)|\bwv\b/i.test(ua);
+}
+
 export function isAndroidChrome(): boolean {
   if (typeof navigator === 'undefined') return false;
+  if (isCapacitorNative() || isAndroidWebView()) return false;
   const ua = navigator.userAgent || '';
   return /Android/i.test(ua) && /Chrome\//i.test(ua) && !/EdgA|OPR|SamsungBrowser/i.test(ua);
 }
@@ -101,6 +139,8 @@ export function getAuthEnvironmentDiagnostics(): AuthEnvironmentDiagnostics {
     isBrowser,
     isIframe: isEmbeddedIframe(),
     isAndroidChrome: isAndroidChrome(),
+    isAndroidWebView: isAndroidWebView(),
+    isCapacitorNative: isCapacitorNative(),
     sessionStorageAvailable: isSessionStorageAvailable(),
     localStorageAvailable: testStorage('localStorage'),
     origin: isBrowser ? window.location.origin : '',
@@ -175,6 +215,37 @@ export const db = initDb();
 export const firebaseProjectId = firebaseConfig.projectId;
 export const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId;
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    void enableNetwork(db).catch(() => {
+      // Firestore will continue retrying on its own schedule.
+    });
+  });
+}
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code).toLowerCase()
+      : '';
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  if (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'auth/network-request-failed'
+  ) {
+    return true;
+  }
+  return (
+    message.includes('the client is offline') ||
+    message.includes('could not reach cloud firestore backend') ||
+    message.includes('auth/network-request-failed') ||
+    message.includes('network-request-failed') ||
+    message.includes('failed to get document because the client is offline') ||
+    message.includes('fetching auth token failed')
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -220,11 +291,7 @@ export async function testConnection(): Promise<boolean> {
       // Rules responded, confirming live connectivity to the named database.
       return true;
     }
-    if (
-      code === 'unavailable' ||
-      code === 'deadline-exceeded' ||
-      message.includes('the client is offline')
-    ) {
+    if (isFirestoreOfflineError(error)) {
       console.warn('Firestore backend unavailable; operating in offline mode.');
       return false;
     }

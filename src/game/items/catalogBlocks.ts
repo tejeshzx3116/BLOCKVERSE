@@ -2808,5 +2808,22 @@ export const BLOCK_DEFS: Record<BlockType, BlockDefinition> = {
     soundGroup: 'glass',
     tiles: { top: 180, bottom: 180, side: 180 },
   },
+  [BlockType.VOID_PORTAL]: {
+    id: BlockType.VOID_PORTAL,
+    name: 'Void Portal',
+    category: 'special',
+    rarity: 'epic',
+    description: 'Deep abyssal dimensional rift anchored in Rift Obsidian linking the Overworld and the Void.',
+    solid: false,
+    transparent: true,
+    liquid: false,
+    breakable: false,
+    hardness: 999,
+    preferredTool: 'none',
+    dropItem: null,
+    lightEmit: 0.72,
+    soundGroup: 'glass',
+    tiles: { top: 168, bottom: 168, side: 168 },
+  },
 };
 

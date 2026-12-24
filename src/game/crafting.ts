@@ -4,9 +4,10 @@ function makeToolSetRecipes(
   tierKey: string,
   tierLabel: string,
   material: ItemId,
-  xpBase: number
+  xpBase: number,
+  includeSpear = true
 ): ShapedRecipe[] {
-  return [
+  const recipes: ShapedRecipe[] = [
     {
       id: `${tierKey}_pickaxe`,
       name: `${tierLabel} Pickaxe`,
@@ -58,6 +59,19 @@ function makeToolSetRecipes(
       xpReward: xpBase,
     },
   ];
+  if (includeSpear) {
+    recipes.push({
+      id: `${tierKey}_spear`,
+      name: `${tierLabel} Spear`,
+      category: 'Tools',
+      gridSize: 3,
+      pattern: ['  M', ' S ', 'S  '],
+      key: { M: material, S: 'stick' },
+      output: { item: `${tierKey}_spear`, count: 1 },
+      xpReward: xpBase,
+    });
+  }
+  return recipes;
 }
 
 function makeArmorSetRecipes(
@@ -305,13 +319,15 @@ export const SHAPED_RECIPES: ShapedRecipe[] = [
     xpReward: 4,
   },
 
-  // --- Full 6-Tier Tool Progression (Wood -> Stone -> Iron -> Gold -> Diamond -> Rare Crystal) ---
-  ...makeToolSetRecipes('wooden', 'Wood', BlockType.PLANKS, 2),
-  ...makeToolSetRecipes('stone', 'Stone', BlockType.COBBLESTONE, 4),
-  ...makeToolSetRecipes('iron', 'Iron', 'iron_ingot', 7),
-  ...makeToolSetRecipes('gold', 'Gold', 'gold_ingot', 9),
-  ...makeToolSetRecipes('diamond', 'Diamond', 'diamond', 14),
-  ...makeToolSetRecipes('crystal', 'Rare Crystal', 'rare_crystal', 22),
+  // --- Full 7-Tier V2.0 Progression (Wooden -> Stone -> Copper -> Iron -> Golden -> Diamond -> Inferoid) ---
+  ...makeToolSetRecipes('wooden', 'Wooden', BlockType.PLANKS, 2, true),
+  ...makeToolSetRecipes('stone', 'Stone', BlockType.COBBLESTONE, 4, true),
+  ...makeToolSetRecipes('copper', 'Copper', 'copper_ingot', 5, true),
+  ...makeToolSetRecipes('iron', 'Iron', 'iron_ingot', 7, true),
+  ...makeToolSetRecipes('gold', 'Golden', 'gold_ingot', 9, true),
+  ...makeToolSetRecipes('diamond', 'Diamond', 'diamond', 14, true),
+  ...makeToolSetRecipes('inferoid', 'Inferoid', 'inferoid_ingot', 26, true),
+  ...makeToolSetRecipes('crystal', 'Rare Crystal', 'rare_crystal', 22, false),
 
   // --- Full 6-Tier Armour Sets + Shield ---
   ...makeArmorSetRecipes('leather', 'Leather', 'leather', 4),
@@ -350,6 +366,56 @@ export const SHAPED_RECIPES: ShapedRecipe[] = [
     key: { I: 'iron_ingot', S: 'stick', F: 'feather' },
     output: { item: 'arrow', count: 8 },
     xpReward: 3,
+  },
+  {
+    id: 'inferoid_ingot_craft',
+    name: 'Inferoid Ingot',
+    category: 'Basic',
+    gridSize: 3,
+    pattern: ['OEO', 'GCG', 'OEO'],
+    key: { O: 'obsidian_shard', E: 'ember_shard', G: 'gold_ingot', C: 'crimson_crystal_shard' },
+    output: { item: 'inferoid_ingot', count: 2 },
+    xpReward: 18,
+  },
+  {
+    id: 'inferoid_ingot_alt',
+    name: 'Inferoid Ingot (Diamond Alloy)',
+    category: 'Basic',
+    gridSize: 3,
+    pattern: ['OEO', 'EDE', 'OEO'],
+    key: { O: 'obsidian_shard', E: 'ember_shard', D: 'diamond' },
+    output: { item: 'inferoid_ingot', count: 2 },
+    xpReward: 18,
+  },
+  {
+    id: 'crossbow_craft',
+    name: 'Crossbow',
+    category: 'Tools',
+    gridSize: 3,
+    pattern: ['SIS', 'TRT', ' S '],
+    key: { S: 'stick', I: 'iron_ingot', T: 'string', R: 'copper_ingot' },
+    output: { item: 'crossbow', count: 1 },
+    xpReward: 12,
+  },
+  {
+    id: 'trident_craft',
+    name: 'Trident',
+    category: 'Tools',
+    gridSize: 3,
+    pattern: ['DDD', ' C ', ' I '],
+    key: { D: 'diamond', C: 'copper_ingot', I: 'iron_ingot' },
+    output: { item: 'trident', count: 1 },
+    xpReward: 18,
+  },
+  {
+    id: 'mace_craft',
+    name: 'Mace',
+    category: 'Tools',
+    gridSize: 3,
+    pattern: ['IOI', 'ICI', ' S '],
+    key: { I: 'iron_ingot', O: 'obsidian_shard', C: 'rare_crystal', S: 'stick' },
+    output: { item: 'mace', count: 1 },
+    xpReward: 22,
   },
   {
     id: 'water_bucket_craft',
@@ -644,6 +710,27 @@ export const SHAPED_RECIPES: ShapedRecipe[] = [
     output: { item: 'volcanic_igniter', count: 1 },
     xpReward: 10,
   },
+  // --- Void Portal Recipes (Independent from Inferno) ---
+  {
+    id: 'rift_obsidian_craft',
+    name: 'Rift Obsidian',
+    category: 'Building',
+    gridSize: 3,
+    pattern: [' O ', 'OEO', ' O '],
+    key: { O: BlockType.OBSIDIAN, E: 'ender_pearl' },
+    output: { item: BlockType.RIFT_OBSIDIAN, count: 4 },
+    xpReward: 14,
+  },
+  {
+    id: 'void_igniter_craft',
+    name: 'Void Igniter',
+    category: 'Special',
+    gridSize: 2,
+    pattern: ['D ', 'EI'],
+    key: { D: 'diamond', E: 'ender_pearl', I: 'iron_ingot' },
+    output: { item: 'void_igniter', count: 1 },
+    xpReward: 16,
+  },
   {
     id: 'ember_planks_craft',
     name: 'Ember Planks',
@@ -760,6 +847,7 @@ export const SHAPED_RECIPES: ShapedRecipe[] = [
 export const SMELT_RECIPES: SmeltRecipe[] = [
   { input: 'raw_iron', output: 'iron_ingot', outputCount: 1, smeltTime: 4.5, xpReward: 5 },
   { input: BlockType.IRON_ORE, output: 'iron_ingot', outputCount: 1, smeltTime: 4.5, xpReward: 5 },
+  { input: BlockType.COPPER_ORE, output: 'copper_ingot', outputCount: 1, smeltTime: 4.0, xpReward: 4 },
   { input: 'raw_gold', output: 'gold_ingot', outputCount: 1, smeltTime: 5.0, xpReward: 8 },
   { input: BlockType.GOLD_ORE, output: 'gold_ingot', outputCount: 1, smeltTime: 5.0, xpReward: 8 },
   { input: BlockType.SAND, output: BlockType.GLASS, outputCount: 1, smeltTime: 3.5, xpReward: 2 },

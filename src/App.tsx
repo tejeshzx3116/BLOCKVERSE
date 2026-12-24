@@ -13,6 +13,11 @@ import { ActiveMpLaunch, MultiplayerModal } from './components/MultiplayerModal'
 import { SettingsModal } from './components/SettingsModal';
 import { StationModal } from './components/StationModal';
 import { TexturePackModal } from './components/TexturePackModal';
+import {
+  CURRENT_APP_VERSION,
+  V2_VERSION_KEY,
+  V2LaunchModal,
+} from './components/V2LaunchModal';
 import { WardrobeModal } from './components/WardrobeModal';
 import { ChestModal, FurnaceModal } from './components/WorkstationModals';
 import { testConnection } from './firebase';
@@ -177,6 +182,13 @@ export default function App() {
   const [mpChat, setMpChat] = useState<ChatMessagePacket[]>([]);
   const [cameraMode, setCameraMode] = useState<'first' | 'third'>('first');
   const [inviteToast, setInviteToast] = useState<string | null>(null);
+  const [showV2Modal, setShowV2Modal] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(V2_VERSION_KEY) !== CURRENT_APP_VERSION;
+    } catch {
+      return false;
+    }
+  });
 
   const isTouchDevice = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -692,7 +704,7 @@ export default function App() {
         style={{
           backgroundColor: '#72cbf6',
           backgroundImage:
-            "url('/assets/aistudio/Screenshot_2026-12-09-01-55-16-544_com.openai.chatgpt_d5772fe4.jpg')",
+            "url('./assets/aistudio/Screenshot_2026-12-09-01-55-16-544_com.openai.chatgpt_d5772fe4.jpg')",
           backgroundPosition: 'center center',
           backgroundRepeat: 'no-repeat',
           backgroundSize: 'max(100vw, 185vh) auto',
@@ -729,6 +741,11 @@ export default function App() {
           onOpenSettings={() => setShowSettings(true)}
           onOpenCredits={() => setShowCredits(true)}
         />
+      )}
+
+      {/* One-time Official V2.0 First-Launch Announcement Overlay */}
+      {screen === 'menu' && !showCredits && showV2Modal && (
+        <V2LaunchModal onDismiss={() => setShowV2Modal(false)} />
       )}
 
       {/* Subtle incoming world invite toast */}

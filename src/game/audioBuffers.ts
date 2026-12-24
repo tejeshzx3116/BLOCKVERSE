@@ -507,6 +507,110 @@ export function buildThunderPcm(sampleRate: number): StereoPcm {
   };
 }
 
+export type ThunderStrikeVariant = 'close' | 'mid' | 'distant';
+
+/**
+ * Original multi-layered procedural thunderstorm strikes.
+ * - close: sharp atmospheric crack + tight sub-bass punch + multi-echo decay
+ * - mid: crisp tearing snap + rolling mid-low boom
+ * - distant: warm low-frequency canyon rumble with long smooth reflections
+ */
+export function buildThunderStrikePcm(
+  sampleRate: number,
+  variant: ThunderStrikeVariant
+): StereoPcm {
+  const dur = variant === 'close' ? 4.4 : variant === 'mid' ? 4.8 : 5.2;
+  const len = Math.floor(sampleRate * dur);
+  const seedBase = variant === 'close' ? 5407 : variant === 'mid' ? 5813 : 6199;
+
+  const buildCh = (seed: number, delayMs: number, panBias: number): Float32Array => {
+    const rng = createRng(seed);
+    const subBed = generateBrownRaw(len, rng);
+    const rollBed = generatePinkRaw(len, rng);
+    const crackBed = generatePinkRaw(len, rng);
+
+    if (variant === 'close') {
+      applyLowpass(subBed, 195, sampleRate);
+      applyHighpass(subBed, 26, sampleRate);
+      applyLowpass(rollBed, 640, sampleRate);
+      applyHighpass(rollBed, 70, sampleRate);
+      applyLowpass(crackBed, 3400, sampleRate);
+      applyHighpass(crackBed, 420, sampleRate);
+    } else if (variant === 'mid') {
+      applyLowpass(subBed, 165, sampleRate);
+      applyHighpass(subBed, 26, sampleRate);
+      applyLowpass(rollBed, 420, sampleRate);
+      applyHighpass(rollBed, 60, sampleRate);
+      applyLowpass(crackBed, 1850, sampleRate);
+      applyHighpass(crackBed, 260, sampleRate);
+    } else {
+      applyLowpass(subBed, 130, sampleRate);
+      applyHighpass(subBed, 24, sampleRate);
+      applyLowpass(rollBed, 250, sampleRate);
+      applyHighpass(rollBed, 45, sampleRate);
+      applyLowpass(crackBed, 680, sampleRate);
+      applyHighpass(crackBed, 130, sampleRate);
+    }
+
+    const out = new Float32Array(len);
+    const off = Math.floor((delayMs / 1000) * sampleRate);
+
+    for (let i = off; i < len; i++) {
+      const t = (i - off) / sampleRate;
+      const crackAmp =
+        variant === 'close'
+          ? Math.exp(-t * 9.5) * 1.15 + Math.exp(-Math.pow((t - 0.08) / 0.03, 2)) * 0.65
+          : variant === 'mid'
+            ? Math.exp(-t * 5.2) * 0.72 + Math.exp(-Math.pow((t - 0.14) / 0.055, 2)) * 0.35
+            : Math.exp(-t * 2.8) * 0.25;
+
+      const rollWave =
+        0.58 +
+        0.24 * Math.sin(t * (variant === 'close' ? 6.4 : 4.1) + panBias) +
+        0.18 * Math.cos(t * (variant === 'distant' ? 2.1 : 3.3) - panBias * 0.7);
+
+      const swell =
+        variant === 'distant'
+          ? Math.min(1, t / 0.38) * Math.exp(-t * 0.56)
+          : variant === 'mid'
+            ? Math.min(1, t / 0.18) * Math.exp(-t * 0.72)
+            : Math.min(1, t / 0.04) * Math.exp(-t * 0.85);
+
+      // Secondary canyon echo wave for natural long decay
+      const echoStart = variant === 'close' ? 0.62 : variant === 'mid' ? 0.88 : 1.2;
+      const echo =
+        t > echoStart
+          ? Math.min(1, (t - echoStart) / 0.25) *
+            Math.exp(-(t - echoStart) * (variant === 'distant' ? 0.58 : 0.92)) *
+            (variant === 'distant' ? 0.45 : 0.34)
+          : 0;
+
+      // Subtle low-end body punch on close & mid strikes
+      const bodyPunch =
+        variant === 'distant'
+          ? 0
+          : Math.sin(2 * Math.PI * (52 - Math.min(20, t * 24)) * t) *
+            Math.exp(-t * 4.2) *
+            (variant === 'close' ? 0.32 : 0.16);
+
+      out[i] =
+        subBed[i] * (swell * 1.12 + echo * 0.85) * rollWave +
+        rollBed[i] * (swell * 0.62 + echo * 0.45) * rollWave +
+        crackBed[i] * crackAmp +
+        bodyPunch;
+    }
+
+    applyEdgeFades(out, Math.floor(sampleRate * 0.008), Math.floor(sampleRate * 0.35));
+    return normalizeClean(out, variant === 'close' ? 0.78 : variant === 'mid' ? 0.72 : 0.64);
+  };
+
+  const rightDelayMs = variant === 'close' ? 14 : variant === 'mid' ? 28 : 42;
+  return {
+    left: buildCh(seedBase, 0, 0.3),
+    right: buildCh(seedBase + 1091, rightDelayMs, 1.9),
+  };
+}
+
 /** Helper to bake a mono foley buffer safely */
 function bakeMono(
   sampleRate: number,

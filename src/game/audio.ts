@@ -9,12 +9,15 @@ import {
   buildRiverLoopPcm,
   buildSnowLoopPcm,
   buildThunderPcm,
+  buildThunderStrikePcm,
   buildUnderwaterLoopPcm,
   buildWaterfallLoopPcm,
   buildWindLoopPcm,
   FoleyBankPcm,
   StereoPcm,
+  ThunderStrikeVariant,
 } from './audioBuffers';
+import { planSynchronizedThunder } from './thunderRules';
 import { BIOME_DEFS } from './biomes';
 import { BiomeType } from './types';
 
@@ -128,9 +131,13 @@ export class SoundEngine {
   private ambientSources: AudioBufferSourceNode[] = [];
   private ambienceRunning = false;
 
-  // Pre-baked foley AudioBuffers + thunder
+  // Pre-baked foley AudioBuffers + synchronized thunder strike variants
   private foley = new Map<keyof FoleyBankPcm, AudioBuffer>();
   private thunderBuffer: AudioBuffer | null = null;
+  private thunderVariants = new Map<ThunderStrikeVariant, AudioBuffer>();
+  private activeThunderVoices = 0;
+  private lastThunderStrikeMs = 0;
+  private thunderTimers: number[] = [];
 
   // Settings (independent real-time buses)
   private masterVolume = 0.75;
@@ -277,6 +284,9 @@ export class SoundEngine {
       this.foley.set(key, this.toMonoAudioBuffer(bank[key]));
     });
     this.thunderBuffer = this.toStereoAudioBuffer(buildThunderPcm(sr));
+    this.thunderVariants.set('close', this.toStereoAudioBuffer(buildThunderStrikePcm(sr, 'close')));
+    this.thunderVariants.set('mid', this.toStereoAudioBuffer(buildThunderStrikePcm(sr, 'mid')));
+    this.thunderVariants.set('distant', this.toStereoAudioBuffer(buildThunderStrikePcm(sr, 'distant')));
   }
 
   public setSettings(
@@ -430,11 +440,8 @@ export class SoundEngine {
     }
 
     // Independent Ambient / Environment cues (driven strictly by ambientVolume!)
+    // Note: Thunder is now triggered strictly in sync with sky lightning flashes.
     if (this.isPlaying && !this.isUnderwater && this.ambientVolume > 0.01) {
-      if (this.isRaining && !this.isUnderground && nowMs >= this.nextThunderMs) {
-        this.nextThunderMs = nowMs + 9500 + Math.random() * 15000;
-        this.playThunder();
-      }
 
       if (this.mood === 'day' && !this.isRaining && nowMs >= this.nextBirdMs) {
         const amb = BIOME_DEFS[this.biome]?.ambience ?? 'plains';
@@ -813,14 +820,183 @@ export class SoundEngine {
 
   // ---------- Natural Environmental One-Shots ----------
 
-  private playThunder() {
-    if (!this.thunderBuffer) return;
-    this.playBuffer(this.thunderBuffer, {
-      gain: 0.48 + Math.random() * 0.24,
-      rate: 0.88 + Math.random() * 0.18,
-      bus: 'ambient',
-      reverbSend: 0.22,
+  /**
+   * Plays an original thunder strike synchronized to a visual sky lightning flash,
+   * with distance-based delay, indoor muffling, and strict overlap limiting.
+   */
+  public playSynchronizedThunder(options?: {
+    intensity?: number;
+    distance?: number;
+    skyExposure?: number;
+  }) {
+    if (this.muted || this.ambientVolume <= 0.01) return;
+    this.unlock();
+    if (!this.ctx || !this.ambientGain || this.isUnderwater) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastThunderStrikeMs < 450) return;
+
+    const plan = planSynchronizedThunder({
+      distance: options?.distance ?? Math.random(),
+      intensity: options?.intensity ?? 0.8,
+      skyExposure: options?.skyExposure ?? this.skyExposure,
+      activeThunderVoices: this.activeThunderVoices,
+      rateJitter: Math.random(),
     });
+    if (!plan.shouldPlay) return;
+
+    const buf = this.thunderVariants.get(plan.variant) ?? this.thunderBuffer;
+    if (!buf) return;
+    this.lastThunderStrikeMs = nowMs;
+
+    const fire = () => {
+      if (!this.ctx || !this.ambientGain || this.muted || this.isUnderwater) return;
+      const ctx = this.ctx;
+      const t0 = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = plan.playbackRate;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(plan.lowpassHz, t0);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(plan.gain, t0 + 0.025);
+      gain.gain.setValueAtTime(plan.gain, t0 + Math.max(0.2, buf.duration / plan.playbackRate - 0.5));
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + buf.duration / plan.playbackRate);
+
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      src.connect(filter);
+      if (panner) {
+        panner.pan.value = (Math.random() - 0.5) * 0.75;
+        filter.connect(panner);
+        panner.connect(gain);
+      } else {
+        filter.connect(gain);
+      }
+      gain.connect(this.ambientGain);
+      if (this.reverbNode) {
+        const send = ctx.createGain();
+        send.gain.value = plan.variant === 'distant' ? 0.42 : 0.24;
+        gain.connect(send);
+        send.connect(this.reverbNode);
+      }
+
+      this.activeThunderVoices++;
+      src.onended = () => {
+        this.activeThunderVoices = Math.max(0, this.activeThunderVoices - 1);
+        try {
+          src.disconnect();
+          filter.disconnect();
+          gain.disconnect();
+          panner?.disconnect();
+        } catch {}
+      };
+      src.start(t0);
+    };
+
+    const delayMs = Math.max(0, Math.round(plan.delaySeconds * 1000));
+    if (delayMs <= 20) {
+      fire();
+    } else {
+      const tid = window.setTimeout(() => {
+        this.thunderTimers = this.thunderTimers.filter((id) => id !== tid);
+        fire();
+      }, delayMs);
+      this.thunderTimers.push(tid);
+    }
+  }
+
+  // ---------- V2 Weapon Combat Audio ----------
+
+  public playBowDraw() {
+    if (!this.ctx || !this.sfxGain || this.muted || this.sfxVolume <= 0.01) return;
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(125, t0);
+    osc.frequency.exponentialRampToValueAtTime(195, t0 + 0.16);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(0.045, t0 + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 0.2);
+  }
+
+  public playCrossbowLoad() {
+    if (!this.ctx || !this.sfxGain || this.muted || this.sfxVolume <= 0.01) return;
+    this.playBuffer(this.foley.get('uiClick'), { gain: 0.45, rate: 0.72 });
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, t0);
+    osc.frequency.exponentialRampToValueAtTime(420, t0 + 0.11);
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = 950;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(0.06, t0 + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.13);
+    osc.connect(filt);
+    filt.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 0.15);
+  }
+
+  public playCrossbowShoot() {
+    this.playBuffer(this.foley.get('bowShoot'), { gain: 0.85, rate: 1.32 });
+    this.playBuffer(this.foley.get('uiClick'), { gain: 0.38, rate: 1.45 });
+  }
+
+  public playTridentThrow() {
+    if (!this.ctx || !this.sfxGain || this.muted || this.sfxVolume <= 0.01) return;
+    this.playBuffer(this.foley.get('attackSwing'), { gain: 0.85, rate: 1.18, reverbSend: 0.22 });
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, t0);
+    osc.frequency.exponentialRampToValueAtTime(180, t0 + 0.22);
+    g.gain.setValueAtTime(0.08, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(t0);
+    osc.stop(t0 + 0.26);
+  }
+
+  public playTridentHit() {
+    this.playBuffer(this.foley.get('swordHit'), { gain: 0.9, rate: 1.18 });
+    this.playBuffer(this.foley.get('anvil'), { gain: 0.28, rate: 1.55, reverbSend: 0.28 });
+  }
+
+  public playMaceSwing() {
+    this.playBuffer(this.foley.get('attackSwing'), { gain: 0.92, rate: 0.62 });
+  }
+
+  public playMaceSmash(fallBonus = 1) {
+    const scale = Math.min(1.4, 0.85 + fallBonus * 0.04);
+    this.playBuffer(this.foley.get('anvil'), { gain: 0.72 * scale, rate: 0.56, reverbSend: 0.45 });
+    this.playBuffer(this.foley.get('land'), { gain: 0.95 * scale, rate: 0.65, reverbSend: 0.3 });
+    if (!this.ctx || !this.sfxGain || this.muted || this.sfxVolume <= 0.01) return;
+    const t0 = this.ctx.currentTime;
+    const sub = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(115, t0);
+    sub.frequency.exponentialRampToValueAtTime(34, t0 + 0.32);
+    g.gain.setValueAtTime(0.26 * scale, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.36);
+    sub.connect(g);
+    g.connect(this.sfxGain);
+    sub.start(t0);
+    sub.stop(t0 + 0.38);
   }
 
   private playSongbird() {
@@ -1155,6 +1331,46 @@ export class SoundEngine {
     this.playFormantVoice(76, 98, 0.75, 290, 0.055, 2.4);
   }
 
+  public playVoidPortalIgnite() {
+    if (!this.canPlay('void_portal_ignite', 350)) return;
+    this.unlock();
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // Deep abyssal tear + detuned cold spatial chord
+    const freqs = [46, 69.2, 92.5];
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const lp = this.ctx.createBiquadFilter();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i] * 1.35, t0);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i], t0 + 0.55);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.72, t0 + 1.15);
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(420, t0);
+      lp.frequency.exponentialRampToValueAtTime(180, t0 + 1.15);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(i === 0 ? 0.24 : 0.1, t0 + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.2);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 1.25);
+    }
+    this.playFormantVoice(165, 58, 0.92, 340, 0.13, 3.0);
+  }
+
+  public playVoidPortalHum() {
+    if (!this.canPlay('void_portal_hum', 1450)) return;
+    this.playFormantVoice(52, 44, 0.95, 195, 0.06, 3.1);
+  }
+
+  public playVoidPortalBreak() {
+    if (!this.canPlay('void_portal_break', 240)) return;
+    this.playFormantVoice(180, 40, 0.55, 240, 0.16, 2.5);
+  }
+
   public playEyeThrow() {
     if (!this.canPlay('eye_throw', 120)) return;
     this.playFormantVoice(340, 760, 0.34, 1500, 0.11, 2.6);
@@ -1366,11 +1582,51 @@ export class SoundEngine {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     if (toDim === 'end') {
-      // Cosmic Thunderfall entry shockwave & initial lightning burst
+      // Cosmic Thunderfall entry shockwave & initial lightning burst (End only)
       this.playCosmicThunderStrike(0.95);
     }
+    if (toDim === 'void') {
+      // ABYSSAL DESCENT: Deep darkening sub-bass breath only — zero thunder, zero fire!
+      const t0 = this.ctx.currentTime;
+      const sub = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(72, t0);
+      sub.frequency.exponentialRampToValueAtTime(34, t0 + 1.45);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.18 * gScale, t0 + 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.55);
+      sub.connect(g);
+      g.connect(this.sfxGain);
+      sub.start(t0);
+      sub.stop(t0 + 1.6);
+      return;
+    }
+    if (toDim === 'inferno') {
+      // Inferno Passage: Warm volcanic pressure surge + ember crackle
+      this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.52 * gScale, rate: 0.72, reverbSend: 0.35 });
+      const t0 = this.ctx.currentTime;
+      const roar = this.ctx.createOscillator();
+      const filt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      roar.type = 'sawtooth';
+      roar.frequency.setValueAtTime(55, t0);
+      roar.frequency.exponentialRampToValueAtTime(118, t0 + 1.1);
+      filt.type = 'lowpass';
+      filt.frequency.setValueAtTime(190, t0);
+      filt.frequency.exponentialRampToValueAtTime(640, t0 + 1.1);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.15 * gScale, t0 + 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.25);
+      roar.connect(filt);
+      filt.connect(g);
+      g.connect(this.sfxGain);
+      roar.start(t0);
+      roar.stop(t0 + 1.3);
+      return;
+    }
     const t0 = this.ctx.currentTime;
-    const base = toDim === 'inferno' ? 62 : toDim === 'end' ? 50 : 78;
+    const base = toDim === 'end' ? 50 : 78;
     const oscA = this.ctx.createOscillator();
     const oscB = this.ctx.createOscillator();
     const filt = this.ctx.createBiquadFilter();
@@ -1403,6 +1659,12 @@ export class SoundEngine {
     update: (speed01: number, progress: number) => void;
     stop: () => void;
   } {
+    if (toDim === 'void') {
+      return this.startAbyssalDescentAudio();
+    }
+    if (toDim === 'inferno') {
+      return this.startInfernoPassageAudio();
+    }
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) {
       return { update: () => {}, stop: () => {} };
@@ -1433,7 +1695,7 @@ export class SoundEngine {
     const padGain = ctx.createGain();
     padA.type = 'triangle';
     padB.type = 'sine';
-    const rootHz = toDim === 'inferno' ? 65.41 : toDim === 'end' ? 55.0 : 82.41; // C2 / A1 / E2
+    const rootHz = toDim === 'end' ? 55.0 : 82.41; // A1 / E2
     padA.frequency.setValueAtTime(rootHz, t0);
     padB.frequency.setValueAtTime(rootHz * 1.498, t0);
     padFilt.type = 'lowpass';
@@ -1494,13 +1756,236 @@ export class SoundEngine {
     };
   }
 
+  /**
+   * Independent Inferno Passage audio bed:
+   * Deep volcanic roar, hot air draft, and subtle rising thermal pulse.
+   */
+  public startInfernoPassageAudio(): {
+    update: (speed01: number, progress: number) => void;
+    stop: () => void;
+  } {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) {
+      return { update: () => {}, stop: () => {} };
+    }
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const bufSize = ctx.sampleRate * 2;
+    const noiseBuf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < bufSize; i++) {
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.04 * w) / 1.04;
+      data[i] = last * 3.0;
+    }
+    const roarSrc = ctx.createBufferSource();
+    roarSrc.buffer = noiseBuf;
+    roarSrc.loop = true;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(220, t0);
+    lp.Q.value = 1.8;
+
+    const roarGain = ctx.createGain();
+    roarGain.gain.setValueAtTime(0.0001, t0);
+
+    const drone = ctx.createOscillator();
+    drone.type = 'sawtooth';
+    drone.frequency.setValueAtTime(49.0, t0);
+    const droneFilt = ctx.createBiquadFilter();
+    droneFilt.type = 'lowpass';
+    droneFilt.frequency.setValueAtTime(160, t0);
+    const droneGain = ctx.createGain();
+    droneGain.gain.setValueAtTime(0.0001, t0);
+
+    roarSrc.connect(lp);
+    lp.connect(roarGain);
+    roarGain.connect(this.sfxGain);
+
+    drone.connect(droneFilt);
+    droneFilt.connect(droneGain);
+    droneGain.connect(this.sfxGain);
+
+    roarSrc.start(t0);
+    drone.start(t0);
+
+    let stopped = false;
+    let lastCrackle = 0;
+    return {
+      update: (speed01: number, progress: number) => {
+        if (stopped || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const fade = progress < 0.08 ? progress / 0.08 : progress > 0.9 ? Math.max(0, (1 - progress) / 0.1) : 1;
+        lp.frequency.setTargetAtTime(180 + speed01 * 560, now, 0.12);
+        roarGain.gain.setTargetAtTime((0.12 + speed01 * 0.24) * gScale * fade, now, 0.12);
+        drone.frequency.setTargetAtTime(49 + speed01 * 18, now, 0.18);
+        droneFilt.frequency.setTargetAtTime(140 + speed01 * 240, now, 0.15);
+        droneGain.gain.setTargetAtTime((0.03 + speed01 * 0.055) * gScale * fade, now, 0.15);
+        if (progress - lastCrackle > 0.14 && progress < 0.85 && Math.random() < 0.22) {
+          lastCrackle = progress;
+          this.playBuffer(this.foley.get('fireSizzle'), {
+            gain: (0.14 + Math.random() * 0.12) * gScale,
+            rate: 0.9 + Math.random() * 0.55,
+          });
+        }
+      },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        try {
+          const now = ctx.currentTime;
+          roarGain.gain.setTargetAtTime(0.0001, now, 0.09);
+          droneGain.gain.setTargetAtTime(0.0001, now, 0.09);
+          window.setTimeout(() => {
+            try {
+              roarSrc.stop();
+              drone.stop();
+              roarSrc.disconnect();
+              drone.disconnect();
+            } catch {}
+          }, 360);
+        } catch {}
+      },
+    };
+  }
+
+  /**
+   * Independent Void — ABYSSAL DESCENT audio bed.
+   * Original deep atmospheric rumbling, subtle spatial distortion detune,
+   * and descending energy tone. STRICTLY NO thunder, lightning, fire, or lava!
+   */
+  public startAbyssalDescentAudio(): {
+    update: (speed01: number, progress: number) => void;
+    stop: () => void;
+  } {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) {
+      return { update: () => {}, stop: () => {} };
+    }
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+
+    // 1. Deep sub-bass atmospheric abyssal rumble
+    const subA = ctx.createOscillator();
+    const subB = ctx.createOscillator();
+    subA.type = 'sine';
+    subB.type = 'triangle';
+    subA.frequency.setValueAtTime(58, t0);
+    subB.frequency.setValueAtTime(58.9, t0); // subtle detune = spatial hollow wobble
+
+    const subFilt = ctx.createBiquadFilter();
+    subFilt.type = 'lowpass';
+    subFilt.frequency.setValueAtTime(140, t0);
+
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.0001, t0);
+
+    // 2. Descending hollow spatial shimmer
+    const sweepL = ctx.createOscillator();
+    const sweepR = ctx.createOscillator();
+    sweepL.type = 'sine';
+    sweepR.type = 'sine';
+    sweepL.frequency.setValueAtTime(220, t0);
+    sweepR.frequency.setValueAtTime(224.5, t0);
+
+    const sweepGain = ctx.createGain();
+    sweepGain.gain.setValueAtTime(0.0001, t0);
+
+    const panL = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    const panR = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+
+    subA.connect(subFilt);
+    subB.connect(subFilt);
+    subFilt.connect(subGain);
+    subGain.connect(this.sfxGain);
+
+    if (panL && panR) {
+      panL.pan.value = -0.65;
+      panR.pan.value = 0.65;
+      sweepL.connect(panL);
+      sweepR.connect(panR);
+      panL.connect(sweepGain);
+      panR.connect(sweepGain);
+    } else {
+      sweepL.connect(sweepGain);
+      sweepR.connect(sweepGain);
+    }
+    sweepGain.connect(this.sfxGain);
+
+    subA.start(t0);
+    subB.start(t0);
+    sweepL.start(t0);
+    sweepR.start(t0);
+
+    let stopped = false;
+    return {
+      update: (_speed01: number, progress: number) => {
+        if (stopped || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const p = Math.max(0, Math.min(1, progress));
+        const fade = p < 0.1 ? p / 0.1 : p > 0.92 ? Math.max(0, (1 - p) / 0.08) : 1;
+        // Gradual descent in pitch as the player sinks into the abyss
+        const subHz = 60 - p * 26;
+        const sweepHz = 230 * Math.pow(0.42, p);
+        subA.frequency.setTargetAtTime(subHz, now, 0.18);
+        subB.frequency.setTargetAtTime(subHz + 0.9 + Math.sin(p * 12) * 0.45, now, 0.18);
+        subFilt.frequency.setTargetAtTime(110 + Math.sin(p * Math.PI) * 95, now, 0.16);
+        subGain.gain.setTargetAtTime((0.08 + Math.sin(p * Math.PI) * 0.12) * gScale * fade, now, 0.16);
+
+        sweepL.frequency.setTargetAtTime(sweepHz, now, 0.18);
+        sweepR.frequency.setTargetAtTime(sweepHz * 1.018, now, 0.18);
+        sweepGain.gain.setTargetAtTime((0.015 + Math.sin(p * Math.PI) * 0.032) * gScale * fade, now, 0.18);
+      },
+      stop: () => {
+        if (stopped) return;
+        stopped = true;
+        try {
+          const now = ctx.currentTime;
+          subGain.gain.setTargetAtTime(0.0001, now, 0.1);
+          sweepGain.gain.setTargetAtTime(0.0001, now, 0.1);
+          window.setTimeout(() => {
+            try {
+              subA.stop();
+              subB.stop();
+              sweepL.stop();
+              sweepR.stop();
+              subA.disconnect();
+              subB.disconnect();
+              sweepL.disconnect();
+              sweepR.disconnect();
+            } catch {}
+          }, 400);
+        } catch {}
+      },
+    };
+  }
+
   public playCinematicSymbolChime(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    if (toDim === 'void') {
+      // Quiet descending resonant abyssal pulse instead of bright chime
+      const t0 = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(148, t0);
+      osc.frequency.exponentialRampToValueAtTime(62, t0 + 0.85);
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(0.06 * gScale, t0 + 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.9);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.92);
+      return;
+    }
     const t0 = this.ctx.currentTime;
     const notes =
       toDim === 'inferno'
-        ? [293.66, 440, 587.33]
+        ? [196.0, 246.94, 293.66]
         : toDim === 'end'
           ? [220.0, 329.63, 440.0]
           : [392.0, 523.25, 659.25];
@@ -1525,6 +2010,22 @@ export class SoundEngine {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     const t0 = this.ctx.currentTime;
+    if (toDim === 'void') {
+      // Dramatic cold Void energy pulse revealing the Void world (no lightning, no fire)
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(112, t0);
+      osc.frequency.exponentialRampToValueAtTime(42, t0 + 1.25);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.22 * gScale, t0 + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.35);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 1.4);
+      return;
+    }
     // Tectonic swell as destination terrain assembles ahead
     const osc = this.ctx.createOscillator();
     const filt = this.ctx.createBiquadFilter();
@@ -1543,7 +2044,11 @@ export class SoundEngine {
     gain.connect(this.sfxGain);
     osc.start(t0);
     osc.stop(t0 + 1.6);
-    this.playBuffer(this.foley.get('enchant'), { gain: 0.48 * gScale, rate: 0.78, reverbSend: 0.6 });
+    if (toDim === 'inferno') {
+      this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.45 * gScale, rate: 0.65, reverbSend: 0.4 });
+    } else {
+      this.playBuffer(this.foley.get('enchant'), { gain: 0.48 * gScale, rate: 0.78, reverbSend: 0.6 });
+    }
   }
 
   public playCinematicArrival(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
@@ -1552,9 +2057,30 @@ export class SoundEngine {
     if (toDim === 'end') {
       this.playCosmicThunderStrike(1.15);
     }
+    if (toDim === 'void') {
+      // Serene deep void resonance pulse upon landing
+      const t0 = this.ctx.currentTime;
+      [65.41, 98.0, 146.83].forEach((hz, idx) => {
+        if (!this.ctx || !this.sfxGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        const st = t0 + idx * 0.05;
+        osc.frequency.setValueAtTime(hz, st);
+        osc.frequency.exponentialRampToValueAtTime(hz * 0.85, st + 1.45);
+        gain.gain.setValueAtTime(0.0001, st);
+        gain.gain.linearRampToValueAtTime(0.06 * gScale, st + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, st + 1.5);
+        osc.connect(gain);
+        gain.connect(this.sfxGain);
+        osc.start(st);
+        osc.stop(st + 1.55);
+      });
+      return;
+    }
     const chord =
       toDim === 'inferno'
-        ? [130.81, 196.0, 261.63, 392.0] // Warm resonant power chord
+        ? [110.0, 164.81, 220.0, 293.66] // Warm volcanic brassy resonance
         : toDim === 'end'
           ? [110.0, 164.81, 220.0, 329.63] // Deep mysterious A minor
           : [196.0, 246.94, 293.66, 392.0]; // Open serene G major
@@ -1811,8 +2337,13 @@ export class SoundEngine {
     }
     this.ambientSources = [];
     this.ambienceRunning = false;
+    for (const tid of this.thunderTimers) {
+      window.clearTimeout(tid);
+    }
+    this.thunderTimers = [];
     this.foley.clear();
     this.thunderBuffer = null;
+    this.thunderVariants.clear();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

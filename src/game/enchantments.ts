@@ -155,14 +155,14 @@ export function cloneSlotData(slot: InventorySlot): InventorySlot {
 export function getItemEnchantGroup(item: ItemId | null): EnchantTargetGroup | null {
   if (item === null) return null;
   if (item === 'enchanted_book') return 'book';
-  if (item === 'hunter_bow') return 'bow';
+  if (item === 'hunter_bow' || item === 'crossbow') return 'bow';
   const def = getItemDef(item);
   if (!def) return null;
   if (def.toolCategory === 'pickaxe') return 'pickaxe';
   if (def.toolCategory === 'axe') return 'axe';
   if (def.toolCategory === 'shovel') return 'shovel';
   if (def.toolCategory === 'hoe') return 'hoe';
-  if (def.toolCategory === 'sword') return 'sword';
+  if (def.toolCategory === 'sword' || def.toolCategory === 'trident' || def.toolCategory === 'mace') return 'sword';
   if (def.armorSlot === 'boots') return 'boots';
   if (def.armorSlot === 'helmet' || def.armorSlot === 'chestplate' || def.armorSlot === 'leggings') {
     return 'armor';

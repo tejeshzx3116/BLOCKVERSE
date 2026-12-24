@@ -5,5 +5,12 @@
   "android": {
     "allowMixedContent": false,
     "backgroundColor": "#0e1318"
+  },
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": true,
+      "providers": ["google.com"],
+      "authDomain": "halogen-leaf-s6t0w.firebaseapp.com"
+    }
   }
 }

@@ -1,6 +1,8 @@
 import {
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -9,6 +11,7 @@ import {
 import {
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   setDoc,
   updateDoc,
@@ -28,6 +31,7 @@ import {
   getAuthEnvironmentDiagnostics,
   googleProvider,
   handleFirestoreError,
+  isFirestoreOfflineError,
   OperationType,
   type AuthEnvironmentDiagnostics,
 } from '../../firebase';
@@ -191,9 +195,15 @@ export function mapAuthError(
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code?: unknown }).code || '')
       : '';
-  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message?: unknown }).message || '')
+        : String(err || '');
   const lower = rawMessage.toLowerCase();
-  const canRedirectSafely = !env.isIframe && env.sessionStorageAvailable;
+  const isEmbeddedWebView = env.isCapacitorNative || env.isAndroidWebView;
+  const canRedirectSafely = !env.isIframe && !isEmbeddedWebView && env.sessionStorageAvailable;
 
   if (code === 'auth/popup-closed-by-user') {
     return new AuthFlowError(
@@ -211,6 +221,47 @@ export function mapAuthError(
     );
   }
 
+  if (
+    code === 'auth/webview-oauth-blocked' ||
+    lower.includes('disallowed_useragent')
+  ) {
+    return new AuthFlowError(
+      'auth/webview-oauth-blocked',
+      'Google blocks web sign-in inside embedded Android WebViews (disallowed_useragent). Open BLOCKVERSE in Chrome or use the native Android APK build with google-services.json configured.'
+    );
+  }
+
+  if (
+    code === 'auth/missing-id-token' ||
+    lower.includes('will_be_overridden') ||
+    lower.includes('default_web_client_id') ||
+    lower.includes('developer_error') ||
+    /\b10\s*:/.test(rawMessage)
+  ) {
+    return new AuthFlowError(
+      code || 'auth/developer-error',
+      'Android Google Sign-In configuration is incomplete. Verify android/app/google-services.json matches package "com.teanjugames.blockverse", Google Sign-In is enabled in Firebase Authentication, and your APK signing SHA-1/SHA-256 fingerprints are registered in Firebase Console.'
+    );
+  }
+
+  if (
+    isEmbeddedWebView &&
+    (lower.includes('cancel') || lower.includes('12501') || lower.includes('getcredentialcancellationexception'))
+  ) {
+    return new AuthFlowError(
+      'auth/popup-closed-by-user',
+      'Google sign-in was canceled. Tap "Continue with Google" to try again.',
+      { isCancellation: true }
+    );
+  }
+
+  if (isEmbeddedWebView && (lower.includes('network_error') || /\b7\s*:/.test(rawMessage))) {
+    return new AuthFlowError(
+      'auth/network-request-failed',
+      'Network connection interrupted during Google sign-in. Check your connection and try again.'
+    );
+  }
+
   if (code === 'auth/popup-blocked') {
     return new AuthFlowError(
       code,
@@ -223,9 +274,13 @@ export function mapAuthError(
 
   if (code === 'auth/unauthorized-domain') {
     const host = env.hostname || 'this domain';
+    const extraHint =
+      isEmbeddedWebView && host === 'localhost'
+        ? ' Because this APK runs inside a Capacitor WebView on https://localhost, native Google Sign-In (google-services.json + SHA-1 fingerprint) is required instead of web OAuth.'
+        : '';
     return new AuthFlowError(
       code,
-      `Sign-in is not authorized for "${host}". Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
+      `Sign-in is not authorized for "${host}". Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.${extraHint}`
     );
   }
 
@@ -238,7 +293,9 @@ export function mapAuthError(
       code || 'auth/missing-initial-state',
       env.isIframe
         ? 'Browser storage partitioning prevented Google Sign-In from completing inside this embedded preview. Open BLOCKVERSE in its own browser tab (allowing popups and site cookies) and try again.'
-        : 'Browser storage was cleared or blocked during the Google Sign-In callback. Ensure cookies/site storage are allowed for this site, keep popups enabled, and try signing in again.'
+        : isEmbeddedWebView
+          ? 'Android WebView cannot preserve OAuth sessionState across the cross-origin redirect back to https://localhost. Use Chrome or a native Google Sign-In APK build.'
+          : 'Browser storage was cleared or partitioned during the cross-origin Google Sign-In callback. Ensure cookies/site storage are allowed for this site, use the popup button instead of redirect, and try again.'
     );
   }
 
@@ -250,7 +307,9 @@ export function mapAuthError(
       code,
       env.isIframe
         ? 'This embedded frame blocks the storage required for Google Sign-In. Open BLOCKVERSE in a regular Chrome tab to sign in.'
-        : 'Your browser settings are blocking required storage for sign-in. Enable cookies/storage (or exit Incognito restrictions) and retry.',
+        : isEmbeddedWebView
+          ? 'Embedded Android WebView does not support web popup/redirect Google Sign-In. Open BLOCKVERSE in Chrome or integrate native Google Sign-In for Android.'
+          : 'Your browser settings are blocking required storage for sign-in. Enable cookies/storage (or exit Incognito restrictions) and retry.',
       { canTryRedirect: canRedirectSafely && code === 'auth/operation-not-supported-in-this-environment' }
     );
   }
@@ -279,17 +338,97 @@ export function isGoogleSignInInFlight(): boolean {
   return Boolean(activeGoogleSignIn || redirectLaunchInFlight);
 }
 
+function isCredentialManagerFallbackError(err: unknown): boolean {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+        ? String((err as { message?: unknown }).message || '')
+        : String(err || '');
+  const lower = raw.toLowerCase();
+  if (
+    lower.includes('cancel') ||
+    lower.includes('12501') ||
+    lower.includes('developer_error') ||
+    lower.includes('will_be_overridden')
+  ) {
+    return false;
+  }
+  return (
+    lower.includes('no credential') ||
+    lower.includes('nocredentialexception') ||
+    lower.includes('unsupported') ||
+    lower.includes('credential manager') ||
+    lower.includes('getcredentialunsupportedexception') ||
+    lower.includes('no provider')
+  );
+}
+
+async function signInWithGoogleNativeCapacitor(env: AuthEnvironmentDiagnostics): Promise<User> {
+  const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+  let nativeResult;
+  try {
+    nativeResult = await FirebaseAuthentication.signInWithGoogle({
+      useCredentialManager: true,
+    });
+  } catch (err) {
+    if (!isCredentialManagerFallbackError(err)) {
+      throw mapAuthError(err, env);
+    }
+    try {
+      // Fallback to native Play Services GoogleSignInClient intent picker (still 100% native, never WebView)
+      nativeResult = await FirebaseAuthentication.signInWithGoogle({
+        useCredentialManager: false,
+      });
+    } catch (fallbackErr) {
+      throw mapAuthError(fallbackErr, env);
+    }
+  }
+
+  const idToken = nativeResult?.credential?.idToken;
+  const accessToken = nativeResult?.credential?.accessToken || undefined;
+  if (!idToken) {
+    throw new AuthFlowError(
+      'auth/missing-id-token',
+      'Native Google Sign-In did not return an ID token. Confirm android/app/google-services.json includes a Web OAuth client and your signing SHA-1/SHA-256 fingerprints are registered in Firebase Console.'
+    );
+  }
+
+  try {
+    const credential = GoogleAuthProvider.credential(idToken, accessToken);
+    const cred = await signInWithCredential(auth, credential);
+    setRedirectPendingFlag(false);
+    return cred.user;
+  } catch (err) {
+    throw mapAuthError(err, env);
+  }
+}
+
 /**
- * Primary Google Sign-In flow using signInWithPopup across desktop Chrome,
- * embedded previews/iframes, and Android Chrome so cross-origin authDomain
- * storage partitioning does not strand users on a blank handler page.
- * Deduplicates rapid taps so overlapping popups never cancel each other.
+ * Primary Google Sign-In flow:
+ * - Inside Capacitor Android APK: native Google Sign-In (@capacitor-firebase/authentication)
+ *   exchanged via signInWithCredential(auth, GoogleAuthProvider.credential(idToken)).
+ *   Never uses browser-based signInWithPopup or signInWithRedirect inside WebView.
+ * - Inside external non-Capacitor Android WebViews: fails fast with a clear message.
+ * - On Web (AI Studio preview & GitHub Pages): signInWithPopup with redirect guards preserved.
  */
 export async function signInWithGoogle(): Promise<User> {
   if (activeGoogleSignIn) return activeGoogleSignIn;
   const env = getAuthEnvironmentDiagnostics();
   if (!env.isBrowser) {
     throw new AuthFlowError('auth/no-browser', 'Google sign-in is only available in a browser.');
+  }
+  if (env.isCapacitorNative) {
+    activeGoogleSignIn = signInWithGoogleNativeCapacitor(env).finally(() => {
+      activeGoogleSignIn = null;
+    });
+    return activeGoogleSignIn;
+  }
+  if (env.isAndroidWebView) {
+    throw new AuthFlowError(
+      'auth/webview-oauth-blocked',
+      'Google blocks web OAuth popups and redirects inside embedded Android WebViews. Open BLOCKVERSE in Chrome or use the official Android APK.'
+    );
   }
   activeGoogleSignIn = (async () => {
     try {
@@ -306,12 +445,18 @@ export async function signInWithGoogle(): Promise<User> {
 }
 
 /**
- * Explicit redirect fallback ONLY for top-level non-iframe browsers where
- * sessionStorage is verified writable (never invoked automatically inside iframes).
+ * Explicit redirect fallback ONLY for top-level non-iframe, non-WebView browsers
+ * where sessionStorage is verified writable (never invoked inside iframes or APKs).
  */
 export async function signInWithGoogleRedirect(): Promise<void> {
   if (redirectLaunchInFlight) return;
   const env = getAuthEnvironmentDiagnostics();
+  if (env.isCapacitorNative || env.isAndroidWebView) {
+    throw new AuthFlowError(
+      'auth/webview-oauth-blocked',
+      'Redirect sign-in cannot return to https://localhost inside an Android WebView APK. Open BLOCKVERSE in Chrome or use a native Google Sign-In APK build.'
+    );
+  }
   if (env.isIframe) {
     throw new AuthFlowError(
       'auth/iframe-redirect-blocked',
@@ -346,6 +491,15 @@ export function consumeGoogleRedirectResult(): Promise<{
   error: AuthFlowError | null;
 }> {
   if (redirectCheckPromise) return redirectCheckPromise;
+  const env = getAuthEnvironmentDiagnostics();
+  if (env.isCapacitorNative || env.isAndroidWebView) {
+    redirectCheckPromise = Promise.resolve({
+      user: auth.currentUser,
+      wasRedirectFlow: false,
+      error: null,
+    });
+    return redirectCheckPromise;
+  }
   const wasPending = hasRedirectPendingFlag();
   redirectCheckPromise = (async () => {
     try {
@@ -353,12 +507,15 @@ export function consumeGoogleRedirectResult(): Promise<{
       if (result?.user) {
         return { user: result.user, wasRedirectFlow: true, error: null };
       }
-      return { user: null, wasRedirectFlow: wasPending, error: null };
+      return { user: auth.currentUser, wasRedirectFlow: wasPending, error: null };
     } catch (err) {
+      if (auth.currentUser) {
+        return { user: auth.currentUser, wasRedirectFlow: wasPending, error: null };
+      }
       return {
         user: null,
-        wasRedirectFlow: true,
-        error: mapAuthError(err),
+        wasRedirectFlow: wasPending,
+        error: mapAuthError(err, env),
       };
     } finally {
       setRedirectPendingFlag(false);
@@ -372,14 +529,22 @@ export async function signOutAccount(): Promise<void> {
   activeGoogleSignIn = null;
   redirectLaunchInFlight = false;
   redirectCheckPromise = null;
+  if (getAuthEnvironmentDiagnostics().isCapacitorNative) {
+    try {
+      const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+      await FirebaseAuthentication.signOut();
+    } catch {
+      // Proceed to clear JS Firebase Auth session even if native credential state clear fails
+    }
+  }
   await signOut(auth);
 }
 
-export async function getFreshIdToken(): Promise<string> {
+export async function getFreshIdToken(forceRefresh = false): Promise<string> {
   if (!auth.currentUser) {
     throw new Error('Sign in required for multiplayer.');
   }
-  return auth.currentUser.getIdToken();
+  return auth.currentUser.getIdToken(forceRefresh);
 }
 
 export function loadLocalWardrobe(): WardrobeStateData {
@@ -407,25 +572,61 @@ export function saveLocalWardrobe(data: WardrobeStateData): void {
   }
 }
 
+function mapWardrobeDoc(d: Record<string, unknown>): WardrobeStateData {
+  return {
+    avatarMode: d.avatarMode === 'classic' ? 'classic' : 'custom',
+    activeSkinId: String(d.activeSkinId || DEFAULT_WARDROBE.activeSkinId),
+    skinTone: String(d.skinTone || DEFAULT_WARDROBE.skinTone),
+    equipped: (d.equipped && typeof d.equipped === 'object' ? d.equipped : {}) as WardrobeStateData['equipped'],
+    outfits: Array.isArray(d.outfits) ? (d.outfits as SavedOutfitPreset[]).slice(0, 12) : [...DEFAULT_WARDROBE.outfits],
+  };
+}
+
+function mapUserProfileDoc(d: Record<string, unknown>): UserProfileData {
+  return {
+    uid: String(d.uid),
+    username: String(d.username),
+    usernameLower: String(d.usernameLower),
+    avatarMode: d.avatarMode === 'classic' ? 'classic' : 'custom',
+    activeSkinId: String(d.activeSkinId || 'classic_ranger'),
+    status: d.status === 'in_world' ? 'in_world' : d.status === 'online' ? 'online' : 'offline',
+    currentWorldName: String(d.currentWorldName || ''),
+    allowFriendRequests: Boolean(d.allowFriendRequests ?? true),
+    allowPrivateMessages: Boolean(d.allowPrivateMessages ?? true),
+    allowWorldInvites: Boolean(d.allowWorldInvites ?? true),
+    showOnlineStatus: Boolean(d.showOnlineStatus ?? true),
+  };
+}
+
 export async function loadWardrobeForUser(uid?: string | null): Promise<WardrobeStateData> {
   const local = loadLocalWardrobe();
   if (!uid) return local;
   const path = `wardrobe/${uid}`;
+  const ref = doc(db, 'wardrobe', uid);
   try {
-    const snap = await getDoc(doc(db, 'wardrobe', uid));
+    const snap =
+      typeof navigator !== 'undefined' && navigator.onLine === false
+        ? await getDocFromCache(ref)
+        : await getDoc(ref);
     if (!snap.exists()) return local;
-    const d = snap.data();
-    const loaded: WardrobeStateData = {
-      avatarMode: d.avatarMode === 'classic' ? 'classic' : 'custom',
-      activeSkinId: String(d.activeSkinId || DEFAULT_WARDROBE.activeSkinId),
-      skinTone: String(d.skinTone || DEFAULT_WARDROBE.skinTone),
-      equipped: (d.equipped && typeof d.equipped === 'object' ? d.equipped : {}) as WardrobeStateData['equipped'],
-      outfits: Array.isArray(d.outfits) ? (d.outfits as SavedOutfitPreset[]).slice(0, 12) : [...DEFAULT_WARDROBE.outfits],
-    };
+    const loaded = mapWardrobeDoc(snap.data() as Record<string, unknown>);
     saveLocalWardrobe(loaded);
     return loaded;
   } catch (err) {
-    console.warn('[Wardrobe] Cloud load fallback to local:', err);
+    if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      try {
+        const cached = await getDocFromCache(ref);
+        if (cached.exists()) {
+          const loaded = mapWardrobeDoc(cached.data() as Record<string, unknown>);
+          saveLocalWardrobe(loaded);
+          return loaded;
+        }
+      } catch {
+        // No cached wardrobe document available yet; fall back to local storage.
+      }
+      console.warn('[Wardrobe] Cloud unavailable; using local wardrobe.');
+      return local;
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 }
@@ -433,6 +634,10 @@ export async function loadWardrobeForUser(uid?: string | null): Promise<Wardrobe
 export async function saveWardrobeForUser(uid: string | null | undefined, data: WardrobeStateData): Promise<void> {
   saveLocalWardrobe(data);
   if (!uid) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    console.warn('[Wardrobe] Offline; saved locally and will sync when back online.');
+    return;
+  }
   const path = `wardrobe/${uid}`;
   try {
     await setDoc(doc(db, 'wardrobe', uid), {
@@ -455,30 +660,37 @@ export async function saveWardrobeForUser(uid: string | null | undefined, data: 
       });
     }
   } catch (err) {
+    if (isFirestoreOfflineError(err)) {
+      console.warn('[Wardrobe] Cloud unavailable; saved locally.');
+      return;
+    }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
 export async function loadUserProfile(uid: string): Promise<UserProfileData | null> {
   const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
   try {
-    const snap = await getDoc(doc(db, 'users', uid));
+    const snap =
+      typeof navigator !== 'undefined' && navigator.onLine === false
+        ? await getDocFromCache(ref)
+        : await getDoc(ref);
     if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      uid: String(d.uid),
-      username: String(d.username),
-      usernameLower: String(d.usernameLower),
-      avatarMode: d.avatarMode === 'classic' ? 'classic' : 'custom',
-      activeSkinId: String(d.activeSkinId || 'classic_ranger'),
-      status: d.status === 'in_world' ? 'in_world' : d.status === 'online' ? 'online' : 'offline',
-      currentWorldName: String(d.currentWorldName || ''),
-      allowFriendRequests: Boolean(d.allowFriendRequests ?? true),
-      allowPrivateMessages: Boolean(d.allowPrivateMessages ?? true),
-      allowWorldInvites: Boolean(d.allowWorldInvites ?? true),
-      showOnlineStatus: Boolean(d.showOnlineStatus ?? true),
-    };
+    return mapUserProfileDoc(snap.data() as Record<string, unknown>);
   } catch (err) {
+    if (isFirestoreOfflineError(err) || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      try {
+        const cached = await getDocFromCache(ref);
+        if (cached.exists()) {
+          return mapUserProfileDoc(cached.data() as Record<string, unknown>);
+        }
+      } catch {
+        // No cached user profile available while offline.
+      }
+      console.warn('[Auth] Profile unavailable while offline; continuing in offline mode.');
+      return null;
+    }
     handleFirestoreError(err, OperationType.GET, path);
   }
 }

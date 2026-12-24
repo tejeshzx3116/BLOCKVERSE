@@ -163,6 +163,8 @@ export enum BlockType {
   PURPUR_PILLAR = 154,
   CHORUS_BLOCK = 155,
   DRAGON_EGG = 156,
+  // Real 3D Void Portal interior block (append-only for save compatibility)
+  VOID_PORTAL = 157,
 }
 
 export type DimensionId = 'overworld' | 'inferno' | 'void' | 'end';
@@ -239,7 +241,17 @@ export interface EndProgressionState {
 
 export type ItemId = BlockType | string;
 
-export type ToolCategory = 'none' | 'pickaxe' | 'axe' | 'shovel' | 'sword' | 'hoe' | 'shears';
+export type ToolCategory =
+  | 'none'
+  | 'pickaxe'
+  | 'axe'
+  | 'shovel'
+  | 'sword'
+  | 'spear'
+  | 'hoe'
+  | 'shears'
+  | 'trident'
+  | 'mace';
 
 export type ItemCategory =
   | 'building'
@@ -283,7 +295,10 @@ export type SpecialActionType =
   | 'water_bucket'
   | 'flint_steel'
   | 'ignite_portal'
+  | 'ignite_void_portal'
   | 'bow_shot'
+  | 'crossbow_action'
+  | 'trident_action'
   | 'bomb_throw'
   | 'glider_cloak'
   | 'boat_dash'
@@ -586,6 +601,9 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   miningProgress: number;
   miningCanHarvest?: boolean;
+  weaponCharge?: number;
+  crossbowLoaded?: boolean;
+  weaponActionKind?: 'bow' | 'crossbow' | 'trident' | 'mace' | null;
   targetBlockName: string | null;
   targetBlockInteractHint: string | null;
   targetCreatureName: string | null;
@@ -607,7 +625,7 @@ export interface HudSnapshot {
   loadedChunks: number;
   dimension?: DimensionId;
   portalProgress?: number;
-  portalKind?: 'inferno' | 'end' | null;
+  portalKind?: 'inferno' | 'void' | 'end' | null;
   cinematicActive?: boolean;
   cinematicCanSkip?: boolean;
   cinematicDest?: DimensionId | null;
@@ -671,6 +689,7 @@ export interface WorldSaveData {
   void?: DimensionSaveData;
   end?: DimensionSaveData;
   portals?: PortalLinkRecord[];
+  voidPortals?: PortalLinkRecord[];
 }
 
 export interface WorldSummary {

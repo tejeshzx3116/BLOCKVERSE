@@ -18,7 +18,7 @@ const BEDROCK_BLOCK_ID = 17;
 const INFERNO_PORTAL_BLOCK_ID = 111;
 const END_PORTAL_FRAME_BLOCK_ID = 149;
 const END_PORTAL_BLOCK_ID = 150;
-const MAX_BLOCK_ID = 156; // Includes Void (141-148) and End (149-156) blocks
+const MAX_BLOCK_ID = 157; // Includes Void (141-148), End (149-156), and Void Portal (157) blocks
 const MAX_INTERACT_DIST_SQ = 7.5 * 7.5; // Generous reach with latency cushion
 const MAX_PORTAL_DIST_SQ = 18 * 18; // Allows lighting/collapsing taller Obsidian portal frames
 const MAX_MOVE_STEP = 14; // Per-tick anti-teleport clamp
@@ -168,6 +168,7 @@ sharedTeamRegistry.setHooks({
 export class WorldRoom extends Room<{ state: WorldRoomState }> {
   maxClients = 24;
   autoDispose = true;
+  seatReservationTimeout = 45;
 
   // Authoritative sparse world block edits ("x,y,z" -> blockId) per dimension
   protected modifiedBlocks = new Map<string, number>();

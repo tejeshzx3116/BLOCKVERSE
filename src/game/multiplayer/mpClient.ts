@@ -183,6 +183,8 @@ export class MultiplayerClient {
   private client: Client | null = null;
   private endpoint: string;
   private presenceRoom: Room | null = null;
+  private presenceConnectPromise: Promise<void> | null = null;
+  private presenceGeneration = 0;
   public worldRoom: Room | null = null;
   private lastMoveEmitAt = 0;
   private reconnecting = false;
@@ -223,6 +225,14 @@ export class MultiplayerClient {
     return this.client;
   }
 
+  private isSeatReservationExpired(err: unknown): boolean {
+    if (!err || typeof err !== 'object') return false;
+    const e = err as { code?: number; message?: string };
+    if (e.code === 524) return true;
+    const msg = typeof e.message === 'string' ? e.message.toLowerCase() : '';
+    return msg.includes('seat reservation expired') || msg.includes('already consumed');
+  }
+
   public async connectPresence(
     username: string,
     onPresence: (entries: Map<string, LivePresenceEntry>) => void,
@@ -230,37 +240,81 @@ export class MultiplayerClient {
   ): Promise<void> {
     this.onPresenceUpdate = onPresence;
     this.onWorldInvitePing = onInvite || null;
-    try {
-      if (this.presenceRoom) {
-        await this.presenceRoom.leave(true);
-        this.presenceRoom = null;
-      }
-      const idToken = await getFreshIdToken();
-      const room = await this.requireClient().joinOrCreate('lobby_presence', { idToken, username });
-      this.presenceRoom = room;
 
-      room.onStateChange((state: unknown) => {
-        const onlineMap = (state as { online?: { forEach: (cb: (v: Record<string, unknown>, k: string) => void) => void } })?.online;
-        if (!onlineMap) return;
-        const next = new Map<string, LivePresenceEntry>();
-        onlineMap.forEach((v, k) => {
-          next.set(k, {
-            uid: String(v.uid || k),
-            username: String(v.username || ''),
-            status: v.status === 'in_world' ? 'in_world' : v.status === 'offline' ? 'offline' : 'online',
-            worldName: String(v.worldName || ''),
-          });
-        });
-        this.lastPresenceUids = next;
-        this.onPresenceUpdate?.(next);
-      });
-
-      room.onMessage('world_invite_received', (pkt) => {
-        this.onWorldInvitePing?.(pkt);
-      });
-    } catch (err) {
-      console.warn('[MP] Presence connection skipped/unavailable:', err);
+    if (this.presenceConnectPromise) {
+      return this.presenceConnectPromise;
     }
+
+    const gen = ++this.presenceGeneration;
+    const task = (async () => {
+      try {
+        if (this.presenceRoom) {
+          try {
+            await this.presenceRoom.leave(true);
+          } catch {
+            // Ignore already-closed presence room
+          }
+          this.presenceRoom = null;
+        }
+        if (gen !== this.presenceGeneration) return;
+
+        let room: Room | null = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const idToken = await getFreshIdToken(attempt > 0);
+          if (gen !== this.presenceGeneration) return;
+          try {
+            room = await this.requireClient().joinOrCreate('lobby_presence', { idToken, username });
+            break;
+          } catch (err) {
+            if (attempt === 0 && this.isSeatReservationExpired(err)) {
+              await new Promise((res) => setTimeout(res, 350));
+              continue;
+            }
+            throw err;
+          }
+        }
+        if (!room || gen !== this.presenceGeneration) {
+          if (room) {
+            try {
+              await room.leave(true);
+            } catch {
+              // Ignore
+            }
+          }
+          return;
+        }
+        this.presenceRoom = room;
+
+        room.onStateChange((state: unknown) => {
+          const onlineMap = (state as { online?: { forEach: (cb: (v: Record<string, unknown>, k: string) => void) => void } })?.online;
+          if (!onlineMap) return;
+          const next = new Map<string, LivePresenceEntry>();
+          onlineMap.forEach((v, k) => {
+            next.set(k, {
+              uid: String(v.uid || k),
+              username: String(v.username || ''),
+              status: v.status === 'in_world' ? 'in_world' : v.status === 'offline' ? 'offline' : 'online',
+              worldName: String(v.worldName || ''),
+            });
+          });
+          this.lastPresenceUids = next;
+          this.onPresenceUpdate?.(next);
+        });
+
+        room.onMessage('world_invite_received', (pkt) => {
+          this.onWorldInvitePing?.(pkt);
+        });
+      } catch (err) {
+        console.warn('[MP] Presence connection skipped/unavailable:', err);
+      } finally {
+        if (gen === this.presenceGeneration) {
+          this.presenceConnectPromise = null;
+        }
+      }
+    })();
+
+    this.presenceConnectPromise = task;
+    return task;
   }
 
   public getPresenceMap(): Map<string, LivePresenceEntry> {
@@ -278,32 +332,47 @@ export class MultiplayerClient {
   public async joinWorld(params: JoinWorldParams, callbacks: MpRoomCallbacks): Promise<void> {
     await this.leaveWorld();
     this.callbacks = callbacks;
-    const idToken = await getFreshIdToken();
     const roomName = params.isPublic ? 'public_server' : 'private_world';
 
-    const room = await this.requireClient().joinOrCreate(roomName, {
-      idToken,
-      worldId: params.worldId,
-      worldName: params.worldName,
-      username: params.username,
-      seed: params.seed,
-      gameMode: params.gameMode,
-      pvpEnabled: params.pvpEnabled,
-      difficulty: params.difficulty,
-      maxPlayers: params.maxPlayers,
-      ownerUid: params.ownerUid,
-      moderatorUids: params.moderatorUids,
-      bannedUids: params.bannedUids,
-      spawnX: params.spawnX ?? 0,
-      spawnY: params.spawnY ?? 42,
-      spawnZ: params.spawnZ ?? 0,
-      appearance: params.appearance,
-      initialEdits: params.initialEdits,
-      initialInfernoEdits: params.initialInfernoEdits,
-      initialVoidEdits: params.initialVoidEdits,
-      teamId: params.teamId,
-      teamCode: params.teamCode,
-    });
+    let room: Room | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const idToken = await getFreshIdToken(attempt > 0);
+      try {
+        room = await this.requireClient().joinOrCreate(roomName, {
+          idToken,
+          worldId: params.worldId,
+          worldName: params.worldName,
+          username: params.username,
+          seed: params.seed,
+          gameMode: params.gameMode,
+          pvpEnabled: params.pvpEnabled,
+          difficulty: params.difficulty,
+          maxPlayers: params.maxPlayers,
+          ownerUid: params.ownerUid,
+          moderatorUids: params.moderatorUids,
+          bannedUids: params.bannedUids,
+          spawnX: params.spawnX ?? 0,
+          spawnY: params.spawnY ?? 42,
+          spawnZ: params.spawnZ ?? 0,
+          appearance: params.appearance,
+          initialEdits: params.initialEdits,
+          initialInfernoEdits: params.initialInfernoEdits,
+          initialVoidEdits: params.initialVoidEdits,
+          teamId: params.teamId,
+          teamCode: params.teamCode,
+        });
+        break;
+      } catch (err) {
+        if (attempt === 0 && this.isSeatReservationExpired(err)) {
+          await new Promise((res) => setTimeout(res, 400));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!room) {
+      throw new Error('Could not establish multiplayer session. Please try again.');
+    }
 
     this.attachRoomListeners(room);
     this.worldRoom = room;
@@ -529,8 +598,12 @@ export class MultiplayerClient {
         this.callbacks.onConnectionState?.('connected');
         rejoined.send('request_edits', {});
         return;
-      } catch {
-        // Retry next backoff
+      } catch (err) {
+        if (this.isSeatReservationExpired(err)) {
+          // Reservation/reconnection window is permanently expired on the server
+          break;
+        }
+        // Retry next backoff for transient network failures
       }
     }
     this.reconnecting = false;
@@ -680,6 +753,7 @@ export class MultiplayerClient {
   }
 
   public async dispose(): Promise<void> {
+    this.presenceGeneration++;
     await this.leaveWorld();
     if (this.presenceRoom) {
       try {

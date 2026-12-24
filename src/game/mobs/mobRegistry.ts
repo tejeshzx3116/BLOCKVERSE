@@ -975,6 +975,7 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     drops: [
       { item: 'raw_meat', min: 1, max: 2 },
       { item: 'copper_ingot', min: 1, max: 1, chance: 0.25 },
+      { item: 'trident', min: 1, max: 1, chance: 0.08 },
     ],
     eggPrimary: '#36998c',
     eggAccent: '#8fffe7',
@@ -1082,6 +1083,8 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     drops: [
       { item: 'bone', min: 1, max: 2 },
       { item: 'arrow', min: 1, max: 3 },
+      { item: 'hunter_bow', min: 1, max: 1, chance: 0.05 },
+      { item: 'crossbow', min: 1, max: 1, chance: 0.035 },
     ],
     eggPrimary: '#c9c9c9',
     eggAccent: '#494949',
@@ -1181,6 +1184,7 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     drops: [
       { item: 'coal', min: 1, max: 2 },
       { item: 'bone', min: 1, max: 2 },
+      { item: 'inferoid_sword', min: 1, max: 1, chance: 0.035 },
     ],
     eggPrimary: '#1a1a1d',
     eggAccent: '#48484e',
@@ -2151,6 +2155,7 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     drops: [
       { item: 'ember_shard', min: 1, max: 2 },
       { item: 'gold_ingot', min: 0, max: 1, chance: 0.35 },
+      { item: 'crossbow', min: 1, max: 1, chance: 0.05 },
     ],
     eggPrimary: '#9a3412',
     eggAccent: '#eab308',
@@ -2181,6 +2186,9 @@ export const MOB_PROFILES: Record<MobSpeciesId, MobProfile> = {
     drops: [
       { item: 'gold_ingot', min: 1, max: 3 },
       { item: 'obsidian_shard', min: 1, max: 2, chance: 0.7 },
+      { item: 'mace', min: 1, max: 1, chance: 0.08 },
+      { item: 'inferoid_sword', min: 1, max: 1, chance: 0.04 },
+      { item: 'inferoid_spear', min: 1, max: 1, chance: 0.035 },
     ],
     eggPrimary: '#3f1d1d',
     eggAccent: '#f59e0b',

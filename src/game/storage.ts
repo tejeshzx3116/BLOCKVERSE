@@ -162,7 +162,11 @@ export function normalizeSlot(s: InventorySlot | undefined | null): InventorySlo
   if (!s || s.item === null || s.item === undefined || s.count <= 0) {
     return emptySlot();
   }
-  return cloneSlotData(s);
+  const cloned = cloneSlotData(s);
+  if (typeof cloned.item === 'string' && cloned.item.startsWith('netherite_')) {
+    cloned.item = `inferoid_${cloned.item.slice('netherite_'.length)}`;
+  }
+  return cloned;
 }
 
 export function normalizeInventory(raw: InventorySlot[] | undefined): InventorySlot[] {
@@ -371,6 +375,19 @@ export function migrateWorldSaveData(parsed: WorldSaveData, fallbackId?: string)
       )
     : undefined;
 
+  const migratedVoidPortals = Array.isArray(parsed.voidPortals)
+    ? parsed.voidPortals.filter(
+        (p) =>
+          p &&
+          typeof p.id === 'string' &&
+          (p.dim === 'overworld' || p.dim === 'void') &&
+          Number.isFinite(p.x) &&
+          Number.isFinite(p.y) &&
+          Number.isFinite(p.z) &&
+          (p.axis === 'x' || p.axis === 'z')
+      )
+    : undefined;
+
   return {
     ...parsed,
     version: 6,
@@ -395,6 +412,7 @@ export function migrateWorldSaveData(parsed: WorldSaveData, fallbackId?: string)
     dimension,
     ...(migratedInferno ? { inferno: migratedInferno } : {}),
     ...(migratedPortals ? { portals: migratedPortals } : {}),
+    ...(migratedVoidPortals ? { voidPortals: migratedVoidPortals } : {}),
   };
 }
 

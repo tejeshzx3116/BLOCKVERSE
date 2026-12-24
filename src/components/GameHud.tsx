@@ -226,9 +226,11 @@ export const GameHud: React.FC<GameHudProps> = ({
             background:
               hud.portalKind === 'end'
                 ? 'radial-gradient(circle at center, rgba(216,180,254,0.12) 0%, rgba(126,34,206,0.44) 55%, rgba(30,27,75,0.72) 100%)'
-                : hud.dimension === 'inferno'
-                  ? 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(14,165,233,0.34) 60%, rgba(250,204,21,0.52) 100%)'
-                  : 'radial-gradient(circle at center, rgba(168,85,247,0.12) 0%, rgba(126,34,206,0.40) 60%, rgba(234,88,12,0.58) 100%)',
+                : hud.portalKind === 'void'
+                  ? 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(76,86,166,0.44) 55%, rgba(10,12,28,0.78) 100%)'
+                  : hud.dimension === 'inferno'
+                    ? 'radial-gradient(circle at center, rgba(56,189,248,0.08) 0%, rgba(14,165,233,0.34) 60%, rgba(250,204,21,0.52) 100%)'
+                    : 'radial-gradient(circle at center, rgba(168,85,247,0.12) 0%, rgba(126,34,206,0.40) 60%, rgba(234,88,12,0.58) 100%)',
           }}
         />
       )}
@@ -448,6 +450,33 @@ export const GameHud: React.FC<GameHudProps> = ({
                 strokeDashoffset={88 * (1 - hud.miningProgress)}
               />
             </svg>
+          )}
+
+          {hud.miningProgress <= 0.01 && (hud.weaponCharge ?? 0) > 0.02 && (
+            <svg className="absolute inset-0 w-7 h-7 -rotate-90" viewBox="0 0 36 36">
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke="rgba(0,0,0,0.45)"
+                strokeWidth="3"
+              />
+              <circle
+                cx="18"
+                cy="18"
+                r="14"
+                fill="none"
+                stroke={(hud.weaponCharge ?? 0) >= 0.85 ? '#38bdf8' : '#facc15'}
+                strokeWidth="2.8"
+                strokeDasharray={88}
+                strokeDashoffset={88 * (1 - (hud.weaponCharge ?? 0))}
+              />
+            </svg>
+          )}
+
+          {hud.weaponActionKind === 'crossbow' && hud.crossbowLoaded && (
+            <div className="absolute -bottom-1.5 w-1.5 h-1.5 rounded-full bg-sky-400 shadow-[0_0_4px_rgba(56,189,248,0.9)]" />
           )}
         </div>
 

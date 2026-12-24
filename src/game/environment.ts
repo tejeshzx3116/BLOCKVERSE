@@ -140,6 +140,7 @@ export class EnvironmentSystem {
   private activeWeatherKind: BiomeWeatherKind = 'rain';
   private lightningFlash = 0;
   private lightningTimer = 8;
+  public onLightningFlash?: (intensity: number, distance: number) => void;
   private dimension: DimensionId = 'overworld';
   private voidCosmosGroup: THREE.Group;
   private voidDustMesh: THREE.Points;
@@ -194,8 +195,14 @@ export class EnvironmentSystem {
 
     // Voxel Sun + soft atmospheric halo glow
     const sunGeo = new THREE.BoxGeometry(10.5, 10.5, 2);
-    const sunMat = new THREE.MeshBasicMaterial({ color: '#fff9cf', fog: false });
+    const sunMat = new THREE.MeshBasicMaterial({
+      color: '#fff9cf',
+      fog: false,
+      depthTest: true,
+      depthWrite: true,
+    });
     this.sunMesh = new THREE.Mesh(sunGeo, sunMat);
+    this.sunMesh.renderOrder = -1;
     this.skyGroup.add(this.sunMesh);
 
     this.sunHaloTex = createRadialGlowTexture(
@@ -206,18 +213,26 @@ export class EnvironmentSystem {
       map: this.sunHaloTex,
       transparent: true,
       blending: THREE.AdditiveBlending,
+      depthTest: true,
       depthWrite: false,
       fog: false,
       opacity: 0.75,
     });
     this.sunHalo = new THREE.Sprite(this.sunHaloMat);
     this.sunHalo.scale.set(42, 42, 1);
+    this.sunHalo.renderOrder = -1;
     this.skyGroup.add(this.sunHalo);
 
     // Crisp Moon
     const moonGeo = new THREE.BoxGeometry(8, 8, 2);
-    const moonMat = new THREE.MeshBasicMaterial({ color: '#e2efff', fog: false });
+    const moonMat = new THREE.MeshBasicMaterial({
+      color: '#e2efff',
+      fog: false,
+      depthTest: true,
+      depthWrite: true,
+    });
     this.moonMesh = new THREE.Mesh(moonGeo, moonMat);
+    this.moonMesh.renderOrder = -1;
     this.skyGroup.add(this.moonMesh);
 
     // Night starfield
@@ -242,6 +257,7 @@ export class EnvironmentSystem {
       fog: false,
     });
     this.stars = new THREE.Points(starGeo, this.starMaterial);
+    this.stars.renderOrder = -1;
     this.skyGroup.add(this.stars);
 
     // Dark cosmic Void sky elements (subtle navy/violet nebulae, distant shadowed planets/moons, sparse cosmic dust)
@@ -606,16 +622,20 @@ export class EnvironmentSystem {
     const sunElev = Math.sin(angle);
     const sunHoriz = Math.cos(angle);
 
-    this.skyGroup.position.set(playerPos.x, 0, playerPos.z);
+    this.skyGroup.position.set(playerPos.x, playerPos.y, playerPos.z);
 
-    // Position sun, halo, and moon
-    const orbitR = 122;
-    this.sunMesh.position.set(sunHoriz * orbitR, sunElev * orbitR + 18, -30);
-    this.sunMesh.lookAt(playerPos.x, 18, playerPos.z);
-    this.sunHalo.position.copy(this.sunMesh.position);
+    // Position sun, halo (slightly behind sun disc), and moon in skyGroup local space
+    const orbitR = 118;
+    const sunX = sunHoriz * orbitR;
+    const sunY = sunElev * orbitR;
+    const sunZ = -30;
+    this.sunMesh.position.set(sunX, sunY, sunZ);
+    this.sunMesh.lookAt(playerPos.x, playerPos.y, playerPos.z);
+    // Offset halo slightly radially behind sun disc so additive glow never bleeds across foreground geometry
+    this.sunHalo.position.set(sunX * 1.03, sunY * 1.03, sunZ * 1.03);
 
-    this.moonMesh.position.set(-sunHoriz * orbitR, -sunElev * orbitR + 18, 30);
-    this.moonMesh.lookAt(playerPos.x, 18, playerPos.z);
+    this.moonMesh.position.set(-sunHoriz * orbitR, -sunElev * orbitR, 30);
+    this.moonMesh.lookAt(playerPos.x, playerPos.y, playerPos.z);
 
     // Smooth atmospheric ramps for Warm sunlit Vibrant Voxels (dawn, day, amber sunset & moonlit night)
     const dayFactor = THREE.MathUtils.clamp((sunElev + 0.2) / 0.48, 0, 1);
@@ -658,12 +678,15 @@ export class EnvironmentSystem {
       _zenithColor.lerp(COLOR_DAWN_ZENITH, duskFactor * 0.58);
     }
 
-    // Subtle lightning flash during thunder storms in Swamp/Ocean/etc.
-    if (this.isRaining && this.activeWeatherKind === 'thunder' && skyExp > 0.35 && uw < 0.25) {
+    // Synchronized lightning flashes during storms with matching thunder strike events
+    if (this.isRaining && this.activeWeatherKind === 'thunder' && skyExp > 0.25 && uw < 0.25) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
-        this.lightningFlash = 0.75;
-        this.lightningTimer = 7 + Math.random() * 14;
+        const distance = Math.random(); // 0 = close strike, 1 = distant rolling strike
+        const intensity = 0.55 + (1 - distance) * 0.45;
+        this.lightningFlash = intensity;
+        this.lightningTimer = 6.5 + Math.random() * 11.5;
+        this.onLightningFlash?.(intensity, distance);
       }
     }
     if (this.lightningFlash > 0.01) {

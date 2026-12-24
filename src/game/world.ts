@@ -193,6 +193,7 @@ export class VoxelWorld {
   private opaqueMaterial: THREE.MeshStandardMaterial;
   private waterMaterial: THREE.MeshStandardMaterial;
   private lavaMaterial: THREE.MeshBasicMaterial;
+  public suppressFlatPortalQuads = false;
   private portalMaterial: THREE.ShaderMaterial;
   private portalUniforms = {
     uTime: { value: 0 },
@@ -1905,25 +1906,32 @@ export class VoxelWorld {
             continue;
           }
 
-          // Animated double-sided Inferno Portal curtain (non-solid glowing membrane)
+          // Animated double-sided Inferno Portal curtain (fallback only when 3D PortalVisualSystem is not mounted)
           if (type === BlockType.INFERNO_PORTAL) {
-            const adjX =
-              this.getBlock(wx - 1, y, wz) === BlockType.INFERNO_PORTAL ||
-              this.getBlock(wx + 1, y, wz) === BlockType.INFERNO_PORTAL ||
-              this.getBlock(wx - 1, y, wz) === BlockType.OBSIDIAN ||
-              this.getBlock(wx + 1, y, wz) === BlockType.OBSIDIAN;
-            if (adjX) {
-              // Sheet spans X axis, centered in Z
-              const pz = lz + 0.5;
-              pPos.push(lx, y, pz, lx + 1, y, pz, lx + 1, y + 1, pz, lx, y + 1, pz);
-            } else {
-              // Sheet spans Z axis, centered in X
-              const px = lx + 0.5;
-              pPos.push(px, y, lz, px, y, lz + 1, px, y + 1, lz + 1, px, y + 1, lz);
+            if (!this.suppressFlatPortalQuads) {
+              const adjX =
+                this.getBlock(wx - 1, y, wz) === BlockType.INFERNO_PORTAL ||
+                this.getBlock(wx + 1, y, wz) === BlockType.INFERNO_PORTAL ||
+                this.getBlock(wx - 1, y, wz) === BlockType.OBSIDIAN ||
+                this.getBlock(wx + 1, y, wz) === BlockType.OBSIDIAN;
+              if (adjX) {
+                // Sheet spans X axis, centered in Z
+                const pz = lz + 0.5;
+                pPos.push(lx, y, pz, lx + 1, y, pz, lx + 1, y + 1, pz, lx, y + 1, pz);
+              } else {
+                // Sheet spans Z axis, centered in X
+                const px = lx + 0.5;
+                pPos.push(px, y, lz, px, y, lz + 1, px, y + 1, lz + 1, px, y + 1, lz);
+              }
+              pUv.push(0, 0, 1, 0, 1, 1, 0, 1);
+              pIdx.push(pVertCount, pVertCount + 1, pVertCount + 2, pVertCount, pVertCount + 2, pVertCount + 3);
+              pVertCount += 4;
             }
-            pUv.push(0, 0, 1, 0, 1, 1, 0, 1);
-            pIdx.push(pVertCount, pVertCount + 1, pVertCount + 2, pVertCount, pVertCount + 2, pVertCount + 3);
-            pVertCount += 4;
+            continue;
+          }
+
+          // Void Portal interior is rendered exclusively by the 3D world-space PortalVisualSystem
+          if (type === BlockType.VOID_PORTAL) {
             continue;
           }
 
