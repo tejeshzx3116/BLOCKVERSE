@@ -12,9 +12,14 @@ import {
   arrayUnion,
   arrayRemove,
   runTransaction,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../firebase';
-import { getMpBaseUrl, UserProfileData } from './socialService';
+import {
+  getMpBaseUrl,
+  isMpServerConfiguredForCurrentPlatform,
+  UserProfileData,
+} from './socialService';
 
 export interface PrivateWorldMeta {
   worldId: string;
@@ -203,7 +208,7 @@ export async function joinPrivateWorldByCode(
     }
     const worldId = String(codeSnap.data().worldId);
     const wRef = doc(db, 'privateWorlds', worldId);
-    // Try reading first; if not yet member we perform self-join update
+    // Try reading first; only fall through to self-join when denied as a non-member
     try {
       const existing = await getDoc(wRef);
       if (existing.exists()) {
@@ -213,8 +218,17 @@ export async function joinPrivateWorldByCode(
         }
         return meta;
       }
-    } catch {
-      // Expected if non-member attempts read before joining
+    } catch (readErr) {
+      if (readErr instanceof Error && readErr.message.includes('banned')) {
+        throw readErr;
+      }
+      const codeErr =
+        typeof readErr === 'object' && readErr !== null && 'code' in readErr
+          ? String((readErr as { code?: unknown }).code || '')
+          : '';
+      if (codeErr && codeErr !== 'permission-denied') {
+        throw readErr;
+      }
     }
     await updateDoc(wRef, {
       memberUids: arrayUnion(user.uid),
@@ -224,7 +238,12 @@ export async function joinPrivateWorldByCode(
     if (!joined.exists()) throw new Error('World no longer exists.');
     return mapWorldDoc(joined.id, joined.data());
   } catch (err) {
-    if (err instanceof Error && (err.message.includes('Invalid') || err.message.includes('banned'))) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('Invalid') ||
+        err.message.includes('banned') ||
+        err.message.includes('no longer exists'))
+    ) {
       throw err;
     }
     handleFirestoreError(err, OperationType.UPDATE, `worldInviteCodes/${code}`);
@@ -298,8 +317,10 @@ export async function toggleWorldModerator(
 
 export async function deletePrivateWorld(world: PrivateWorldMeta): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'worldInviteCodes', world.inviteCode));
-    await deleteDoc(doc(db, 'privateWorlds', world.worldId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'worldInviteCodes', world.inviteCode));
+    batch.delete(doc(db, 'privateWorlds', world.worldId));
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `privateWorlds/${world.worldId}`);
   }
@@ -352,10 +373,15 @@ export async function savePrivateWorldChunkEdits(
       const ref = doc(db, 'privateWorlds', worldId, 'chunks', ck);
       const snap = await getDoc(ref);
       const existing = snap.exists() ? ((snap.data().edits || {}) as Record<string, number>) : {};
+      const mergedEdits = { ...existing, ...bucket.edits };
+      if (Object.keys(mergedEdits).length > 4096) {
+        console.warn(`[WorldRegistry] Chunk ${ck} exceeded 4096 edit limit; skipping cloud flush for this chunk.`);
+        continue;
+      }
       await setDoc(ref, {
         cx: bucket.cx,
         cz: bucket.cz,
-        edits: { ...existing, ...bucket.edits },
+        edits: mergedEdits,
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
@@ -366,6 +392,10 @@ export async function savePrivateWorldChunkEdits(
 }
 
 export async function fetchPublicServers(): Promise<PublicServerListing[]> {
+  if (!isMpServerConfiguredForCurrentPlatform()) {
+    console.warn('[WorldRegistry] VITE_MP_SERVER_URL is not configured for this APK build.');
+    return [];
+  }
   try {
     const res = await fetch(`${getMpBaseUrl()}/api/servers`);
     if (!res.ok) throw new Error('Server browser unavailable');

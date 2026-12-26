@@ -90,7 +90,7 @@ export const TRAVEL_THEMES: Record<DimensionId, TravelTheme> = {
     planetRing: '#c084fc',
     riftEdge: '#9333ea',
     riftGlow: '#ccfbf1',
-    destLabel: 'DESTINATION: THE END',
+    destLabel: 'DESTINATION: THE VOID',
     glyphColor: '#5eead4',
     islandColor: '#dcdca8',
     megastructColor: '#1e1033',
@@ -776,7 +776,7 @@ export class DimensionalTravelScene {
           toDim === 'overworld'
             ? 'RETURNING HOME'
             : toDim === 'end'
-              ? 'THE ENDER GUARDIAN AWAITS'
+              ? 'THE VOID GUARDIAN AWAITS'
               : toDim === 'void'
                 ? 'ABYSS AWAKENS'
                 : 'REALITY CONVERGING',

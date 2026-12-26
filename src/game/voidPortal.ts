@@ -34,7 +34,17 @@ function isRiftFrameBlock(block: BlockType): boolean {
 }
 
 function isVoidInteriorOrAir(block: BlockType): boolean {
-  return block === BlockType.AIR || block === BlockType.VOID_PORTAL;
+  return (
+    block === BlockType.AIR ||
+    block === BlockType.VOID_PORTAL ||
+    block === BlockType.TALL_GRASS ||
+    block === BlockType.FERN ||
+    block === BlockType.WILDFLOWER ||
+    block === BlockType.DEAD_BUSH ||
+    block === BlockType.ASH_SHRUB ||
+    block === BlockType.INFERNAL_FLOWER ||
+    block === BlockType.FROST_FERN
+  );
 }
 
 function voidCoordsAlong(axis: 'x' | 'z', u: number, y: number, fixed: number): [number, number, number] {

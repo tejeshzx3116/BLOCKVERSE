@@ -1,4 +1,227 @@
-import { BlockType, EndFrameFacing, EndPortalFrameMeta, EndProgressionState } from './types';
+import {
+  BlockType,
+  DimensionId,
+  EndFrameFacing,
+  EndPortalFrameMeta,
+  EndProgressionState,
+} from './types';
+
+export type DimensionTripRoute =
+  | 'boss_void_enter'
+  | 'boss_void_exit'
+  | 'rift_void_enter'
+  | 'rift_void_exit'
+  | 'inferno_enter'
+  | 'inferno_exit'
+  | 'other';
+
+/**
+ * Classifies a dimension transition into mutually exclusive routes so boss-arena
+ * Void ('end'), Rift Obsidian Void ('void'), and Inferno ('inferno') can never
+ * cross-route or fall through into another dimension's portal builder.
+ */
+export function classifyDimensionTrip(
+  fromDim: DimensionId,
+  toDim: DimensionId
+): DimensionTripRoute {
+  if (fromDim === 'overworld' && toDim === 'end') return 'boss_void_enter';
+  if (fromDim === 'end' && toDim === 'overworld') return 'boss_void_exit';
+  if (fromDim === 'overworld' && toDim === 'void') return 'rift_void_enter';
+  if (fromDim === 'void' && toDim === 'overworld') return 'rift_void_exit';
+  if (fromDim === 'overworld' && toDim === 'inferno') return 'inferno_enter';
+  if (fromDim === 'inferno' && toDim === 'overworld') return 'inferno_exit';
+  return 'other';
+}
+
+export function isVoidDomainRoute(route: DimensionTripRoute): boolean {
+  return (
+    route === 'boss_void_enter' ||
+    route === 'boss_void_exit' ||
+    route === 'rift_void_enter' ||
+    route === 'rift_void_exit'
+  );
+}
+
+export function isBossVoidRoute(route: DimensionTripRoute): boolean {
+  return route === 'boss_void_enter' || route === 'boss_void_exit';
+}
+
+export function isRiftVoidRoute(route: DimensionTripRoute): boolean {
+  return route === 'rift_void_enter' || route === 'rift_void_exit';
+}
+
+export function isInfernoRoute(route: DimensionTripRoute): boolean {
+  return route === 'inferno_enter' || route === 'inferno_exit';
+}
+
+export function parseEndPortalKey(
+  key?: string | null
+): { x: number; y: number; z: number } | null {
+  if (!key || typeof key !== 'string') return null;
+  const parts = key.split(',').map((s) => Number(s.trim()));
+  if (parts.length !== 3 || !parts.every((n) => Number.isFinite(n))) return null;
+  return { x: Math.floor(parts[0]), y: Math.floor(parts[1]), z: Math.floor(parts[2]) };
+}
+
+/**
+ * Given any END_PORTAL voxel inside a 3x3 Stronghold or Creative Void Portal ring,
+ * finds the true integer center (centerX, y, centerZ) of that 3x3 opening.
+ */
+export function findEndPortalCenterAtVoxel(
+  vx: number,
+  vy: number,
+  vz: number,
+  getBlock: (x: number, y: number, z: number) => BlockType
+): { x: number; y: number; z: number } | null {
+  const ix = Math.floor(vx);
+  const iy = Math.floor(vy);
+  const iz = Math.floor(vz);
+  let bestCenter: { x: number; y: number; z: number } | null = null;
+  let bestScore = -1;
+
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = ix + dx;
+      const cz = iz + dz;
+      let portalCount = 0;
+      for (let oz = -1; oz <= 1; oz++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          if (getBlock(cx + ox, iy, cz + oz) === BlockType.END_PORTAL) portalCount++;
+        }
+      }
+      if (portalCount < 4) continue;
+      let frameCount = 0;
+      for (const slot of getPortalRingSlots(cx, iy, cz)) {
+        if (getBlock(slot.wx, slot.wy, slot.wz) === BlockType.END_PORTAL_FRAME) frameCount++;
+      }
+      const score = frameCount * 10 + portalCount;
+      if (score > bestScore) {
+        bestScore = score;
+        bestCenter = { x: cx, y: iy, z: cz };
+      }
+    }
+  }
+  return bestCenter ?? (getBlock(ix, iy, iz) === BlockType.END_PORTAL ? { x: ix, y: iy, z: iz } : null);
+}
+
+/**
+ * Resolves the exact Overworld return destination anchor when leaving the Void
+ * boss arena ('end'). Never references Inferno or Rift Obsidian portal lists.
+ */
+export function resolveBossArenaExitAnchor(
+  endState: Pick<EndProgressionState, 'entryPortalAnchor' | 'activePortalKey'>,
+  spawnOverride: { x: number; y: number; z: number } | null | undefined,
+  worldSpawn: { x: number; y: number; z: number }
+): {
+  x: number;
+  y: number;
+  z: number;
+  source: 'entry_portal' | 'active_portal' | 'spawn_override' | 'world_spawn';
+} {
+  const entry = endState.entryPortalAnchor;
+  if (
+    entry &&
+    Number.isFinite(entry.x) &&
+    Number.isFinite(entry.y) &&
+    Number.isFinite(entry.z)
+  ) {
+    return {
+      x: Math.floor(entry.x),
+      y: Math.floor(entry.y),
+      z: Math.floor(entry.z),
+      source: 'entry_portal',
+    };
+  }
+  const keyAnchor = parseEndPortalKey(endState.activePortalKey);
+  if (keyAnchor) {
+    return { ...keyAnchor, source: 'active_portal' };
+  }
+  if (
+    spawnOverride &&
+    Number.isFinite(spawnOverride.x) &&
+    Number.isFinite(spawnOverride.y) &&
+    Number.isFinite(spawnOverride.z)
+  ) {
+    return {
+      x: spawnOverride.x,
+      y: spawnOverride.y,
+      z: spawnOverride.z,
+      source: 'spawn_override',
+    };
+  }
+  return { x: worldSpawn.x, y: worldSpawn.y, z: worldSpawn.z, source: 'world_spawn' };
+}
+
+function isSafeStandFloor(block: BlockType): boolean {
+  return (
+    block !== BlockType.AIR &&
+    block !== BlockType.WATER &&
+    block !== BlockType.LAVA &&
+    block !== BlockType.MAGMA &&
+    block !== BlockType.END_PORTAL &&
+    block !== BlockType.VOID_PORTAL &&
+    block !== BlockType.INFERNO_PORTAL
+  );
+}
+
+function isClearStandSpace(block: BlockType): boolean {
+  return block === BlockType.AIR;
+}
+
+/**
+ * Finds a safe standing tile immediately outside a 3x3 Stronghold/Creative Void
+ * Portal ring so returning players never drop into the portal sheet or recessed lava.
+ */
+export function getSafeEndPortalExitPos(
+  getBlock: (x: number, y: number, z: number) => BlockType,
+  center: { x: number; y: number; z: number }
+): { x: number; y: number; z: number } {
+  const cx = Math.floor(center.x);
+  const cy = Math.floor(center.y);
+  const cz = Math.floor(center.z);
+
+  const offsets: Array<[number, number]> = [
+    // Cardinal dais steps right outside the 3x3 frame ring (distance 3)
+    [0, -3],
+    [0, 3],
+    [-3, 0],
+    [3, 0],
+    // Slightly offset along the dais rim
+    [1, -3],
+    [-1, -3],
+    [1, 3],
+    [-1, 3],
+    [3, 1],
+    [3, -1],
+    [-3, 1],
+    [-3, -1],
+    // Wider room floor fallback
+    [0, -4],
+    [0, 4],
+    [-4, 0],
+    [4, 0],
+    [3, -3],
+    [-3, -3],
+    [3, 3],
+    [-3, 3],
+  ];
+  const yOffsets = [0, 1, -1, 2, -2];
+
+  for (const dy of yOffsets) {
+    const fy = cy + dy;
+    for (const [ox, oz] of offsets) {
+      const px = cx + ox;
+      const pz = cz + oz;
+      const floor = getBlock(px, fy - 1, pz);
+      const feet = getBlock(px, fy, pz);
+      const head = getBlock(px, fy + 1, pz);
+      if (isSafeStandFloor(floor) && isClearStandSpace(feet) && isClearStandSpace(head)) {
+        return { x: px + 0.5, y: fy + 0.05, z: pz + 0.5 };
+      }
+    }
+  }
+  return { x: cx + 0.5, y: cy + 1.05, z: cz + 3.5 };
+}
 
 export interface StrongholdSite {
   index: number;
@@ -286,7 +509,9 @@ export function findValidPortalRingAtFrame(
   centerY: number;
   centerZ: number;
   filledCount: number;
+  eyeCount: number;
   validFacingCount: number;
+  misalignedCount: number;
   frameCount: number;
 } {
   let best = {
@@ -295,7 +520,9 @@ export function findValidPortalRingAtFrame(
     centerY: wy,
     centerZ: wz,
     filledCount: 0,
+    eyeCount: 0,
     validFacingCount: 0,
+    misalignedCount: 0,
     frameCount: 1,
   };
 
@@ -303,15 +530,23 @@ export function findValidPortalRingAtFrame(
     const slots = getPortalRingSlots(cand.centerX, cand.centerY, cand.centerZ);
     let frameCount = 0;
     let validFacingCount = 0;
+    let misalignedCount = 0;
     let filledCount = 0;
+    let eyeCount = 0;
     for (const slot of slots) {
       if (getBlock(slot.wx, slot.wy, slot.wz) !== BlockType.END_PORTAL_FRAME) continue;
       frameCount++;
       const meta = frameMap.get(slot.key);
-      if (!meta) continue;
+      if (!meta) {
+        misalignedCount++;
+        continue;
+      }
+      if (meta.hasEye) eyeCount++;
       if (meta.facing === slot.facing) {
         validFacingCount++;
         if (meta.hasEye) filledCount++;
+      } else {
+        misalignedCount++;
       }
     }
     const ready = frameCount === 12 && validFacingCount === 12 && filledCount === 12;
@@ -322,13 +557,16 @@ export function findValidPortalRingAtFrame(
         centerY: cand.centerY,
         centerZ: cand.centerZ,
         filledCount,
+        eyeCount,
         validFacingCount,
+        misalignedCount: 0,
         frameCount,
       };
     }
     if (
       frameCount > best.frameCount ||
-      (frameCount === best.frameCount && filledCount > best.filledCount)
+      (frameCount === best.frameCount && eyeCount > best.eyeCount) ||
+      (frameCount === best.frameCount && eyeCount === best.eyeCount && filledCount > best.filledCount)
     ) {
       best = {
         ready: false,
@@ -336,12 +574,88 @@ export function findValidPortalRingAtFrame(
         centerY: cand.centerY,
         centerZ: cand.centerZ,
         filledCount,
+        eyeCount,
         validFacingCount,
+        misalignedCount,
         frameCount,
       };
     }
   }
   return best;
+}
+
+/**
+ * Infers the inward facing direction for a player-built End Portal Frame when it
+ * sits on a 3x3 ring perimeter (requiring at least 3 other frames present).
+ * Falls back to the player-look facing when placing standalone frames.
+ */
+export function resolvePlayerFrameInwardFacing(
+  wx: number,
+  wy: number,
+  wz: number,
+  getBlock: (x: number, y: number, z: number) => BlockType,
+  fallbackFacing: EndFrameFacing
+): EndFrameFacing {
+  let bestCount = 0;
+  let bestFacing: EndFrameFacing | null = null;
+  const selfKey = endFrameKey(wx, wy, wz);
+
+  for (const cand of getFrameRingCandidates(wx, wy, wz)) {
+    const slots = getPortalRingSlots(cand.centerX, cand.centerY, cand.centerZ);
+    let otherFrames = 0;
+    let selfSlotFacing: EndFrameFacing | null = null;
+    for (const slot of slots) {
+      if (slot.key === selfKey) {
+        selfSlotFacing = slot.facing;
+        continue;
+      }
+      if (getBlock(slot.wx, slot.wy, slot.wz) === BlockType.END_PORTAL_FRAME) {
+        otherFrames++;
+      }
+    }
+    if (otherFrames >= 3 && selfSlotFacing && otherFrames > bestCount) {
+      bestCount = otherFrames;
+      bestFacing = selfSlotFacing;
+    }
+  }
+  return bestFacing ?? fallbackFacing;
+}
+
+/**
+ * Detects a complete 12-frame 3x3 End Portal ring where every frame already holds
+ * an Eye of Ender, regardless of whether an individual frame was originally placed
+ * from outside the ring or while looking straight down.
+ */
+export function getCompletedRingCenterIfAllEyesPresent(
+  wx: number,
+  wy: number,
+  wz: number,
+  getBlock: (x: number, y: number, z: number) => BlockType,
+  frameMap: Map<string, EndPortalFrameMeta>
+): { centerX: number; centerY: number; centerZ: number; slots: EndPortalFrameSlot[] } | null {
+  for (const cand of getFrameRingCandidates(wx, wy, wz)) {
+    const slots = getPortalRingSlots(cand.centerX, cand.centerY, cand.centerZ);
+    let valid = true;
+    for (const slot of slots) {
+      if (getBlock(slot.wx, slot.wy, slot.wz) !== BlockType.END_PORTAL_FRAME) {
+        valid = false;
+        break;
+      }
+      if (!frameMap.get(slot.key)?.hasEye) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) {
+      return {
+        centerX: cand.centerX,
+        centerY: cand.centerY,
+        centerZ: cand.centerZ,
+        slots,
+      };
+    }
+  }
+  return null;
 }
 
 /**

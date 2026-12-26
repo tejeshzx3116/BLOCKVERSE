@@ -318,7 +318,9 @@ export default function App() {
       }
     })();
 
+    let authSeq = 0;
     const unsub = subscribeAuth((user) => {
+      const seq = ++authSeq;
       setFirebaseUser(user);
       if (!user) {
         setProfile(null);
@@ -334,6 +336,7 @@ export default function App() {
             loadUserProfile(user.uid),
             loadWardrobeForUser(user.uid),
           ]);
+          if (cancelled || seq !== authSeq) return;
           setWardrobe(wData);
           engineRef.current?.setLocalAppearance(toAppearancePayload(wData));
           if (prof) {
@@ -346,11 +349,15 @@ export default function App() {
                 window.setTimeout(() => setInviteToast(null), 6500);
               }
             );
+          } else {
+            setProfile(null);
           }
         } catch (err) {
+          if (cancelled || seq !== authSeq) return;
           console.warn('[Auth] Hydration warning:', err);
+          setAuthError('Could not load your cloud profile. Check your internet connection and Firebase setup.');
         } finally {
-          if (!cancelled) setAuthLoading(false);
+          if (!cancelled && seq === authSeq) setAuthLoading(false);
         }
       })();
     });

@@ -105,7 +105,12 @@ jobs:
           "
 
       - name: Build web assets and sync Android project
+        env:
+          VITE_MP_SERVER_URL: ${{ secrets.VITE_MP_SERVER_URL }}
         run: |
+          if [ -z "$VITE_MP_SERVER_URL" ]; then
+            echo "::warning::VITE_MP_SERVER_URL secret is not set. Online multiplayer servers, team codes, and server-side username checks will be unavailable inside the installed APK (avoiding silent https://localhost requests)."
+          fi
           bun run build
           bunx cap sync android
 
@@ -141,6 +146,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-root-directory: android
+
+      - name: Restore persistent debug keystore (if configured)
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Restored persistent ~/.android/debug.keystore so APK SHA-1/SHA-256 matches Firebase Console."
+          else
+            echo "::warning::ANDROID_DEBUG_KEYSTORE_BASE64 secret is not set. GitHub Actions generates a new debug keystore on each run, which changes the APK SHA-1/SHA-256 fingerprint and will break Google Sign-In unless that exact fingerprint is registered in Firebase Console."
+          fi
 
       - name: Build Android APK
         working-directory: android

@@ -1446,13 +1446,16 @@ export class SoundEngine {
         break;
       case 'sphere_hit':
         if (!this.canPlay('sphere_hit', 140)) return;
-        this.playFormantVoice(520, 280, 0.18, 1100, 0.16, 2.1);
+        this.playFormantVoice(720, 420, 0.2, 1650, 0.16, 2.5);
+        this.playBuffer(this.foley.get('enchant'), { gain: 0.22, rate: 1.45, reverbSend: 0.45 });
         break;
       case 'sphere_shutdown':
         if (!this.canPlay('sphere_shutdown', 160)) return;
-        this.playBuffer(this.foley.get('fireSizzle'), { gain: 0.42, rate: 0.55, reverbSend: 0.5 });
-        this.playFormantVoice(680, 88, 0.62, 1380, 0.24, 2.4);
-        this.playCosmicThunderStrike(0.42);
+        // Cosmic eye-energy implosion: rising harmonic crystal lock -> deep abyssal collapse -> glass shimmer
+        this.playFormantVoice(240, 1280, 0.22, 1950, 0.2, 3.0);
+        this.playFormantVoice(880, 62, 0.85, 1480, 0.28, 2.2);
+        this.playBuffer(this.foley.get('enchant'), { gain: 0.36, rate: 0.72, reverbSend: 0.65 });
+        this.playBuffer(this.foley.get('explode'), { gain: 0.34, rate: 1.18, reverbSend: 0.55 });
         break;
       case 'attack':
         if (!this.canPlay('guardian_attack', 380)) return;
@@ -1852,11 +1855,132 @@ export class SoundEngine {
   }
 
   /**
-   * Independent Void — ABYSSAL DESCENT audio bed.
-   * Original deep atmospheric rumbling, subtle spatial distortion detune,
-   * and descending energy tone. STRICTLY NO thunder, lightning, fire, or lava!
+   * BLOCKVERSE V2 — VOID DOMAIN TRANSFORMATION Audio Engine.
+   * Layered sub-bass gravitational rumble, stereo accelerating ring resonance,
+   * relativistic cosmic tunnel whoosh, horizon warp boom, and reveal bloom.
+   * Respects cinematicVolume and muted; leaves Inferno & End audio untouched.
    */
-  public startAbyssalDescentAudio(): {
+  public playVoidDomainBuildup(direction: 'enter' | 'exit' = 'enter') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+
+    // 1. Sub-bass gravitational pull drop
+    const sub = ctx.createOscillator();
+    const subG = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(direction === 'enter' ? 92 : 68, t0);
+    sub.frequency.exponentialRampToValueAtTime(direction === 'enter' ? 32 : 42, t0 + 1.75);
+    subG.gain.setValueAtTime(0.0001, t0);
+    subG.gain.linearRampToValueAtTime(0.22 * gScale, t0 + 0.42);
+    subG.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.85);
+    sub.connect(subG);
+    subG.connect(this.sfxGain);
+    sub.start(t0);
+    sub.stop(t0 + 1.9);
+
+    // 2. Crystalline Domain gather chord
+    const notes = direction === 'enter' ? [146.83, 220.0, 293.66, 440.0] : [220.0, 293.66, 392.0];
+    notes.forEach((hz, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = i === 0 ? 'triangle' : 'sine';
+      const st = t0 + i * 0.11;
+      osc.frequency.setValueAtTime(hz * 0.88, st);
+      osc.frequency.exponentialRampToValueAtTime(hz, st + 1.25);
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(0.042 * gScale, st + 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 1.65);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(st);
+      osc.stop(st + 1.7);
+    });
+  }
+
+  public playVoidHorizonBoom(direction: 'enter' | 'exit' = 'enter') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+
+    // Punchy relativistic event-horizon crossing bass implosion
+    const boom = ctx.createOscillator();
+    const boomG = ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(direction === 'enter' ? 140 : 120, t0);
+    boom.frequency.exponentialRampToValueAtTime(28, t0 + 1.05);
+    boomG.gain.setValueAtTime(0.0001, t0);
+    boomG.gain.linearRampToValueAtTime(0.32 * gScale, t0 + 0.045);
+    boomG.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.2);
+    boom.connect(boomG);
+    boomG.connect(this.sfxGain);
+    boom.start(t0);
+    boom.stop(t0 + 1.25);
+
+    // Brief filtered electric distortion snap
+    const bufLen = Math.floor(ctx.sampleRate * 0.48);
+    const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / bufLen);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600, t0);
+    bp.frequency.exponentialRampToValueAtTime(280, t0 + 0.45);
+    bp.Q.value = 2.2;
+    const nG = ctx.createGain();
+    nG.gain.setValueAtTime(0.14 * gScale, t0);
+    nG.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.48);
+    src.connect(bp);
+    bp.connect(nG);
+    nG.connect(this.sfxGain);
+    src.start(t0);
+    src.stop(t0 + 0.5);
+
+    // Glassy harmonic ring ripple
+    const chime = ctx.createOscillator();
+    const chG = ctx.createGain();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(direction === 'enter' ? 587.33 : 523.25, t0);
+    chime.frequency.exponentialRampToValueAtTime(direction === 'enter' ? 293.66 : 392.0, t0 + 1.15);
+    chG.gain.setValueAtTime(0.0001, t0);
+    chG.gain.linearRampToValueAtTime(0.065 * gScale, t0 + 0.03);
+    chG.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.25);
+    chime.connect(chG);
+    chG.connect(this.sfxGain);
+    chime.start(t0);
+    chime.stop(t0 + 1.3);
+  }
+
+  public playVoidDomainReveal(direction: 'enter' | 'exit' = 'enter') {
+    const gScale = this.getCinematicGainScale();
+    if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    const notes =
+      direction === 'enter'
+        ? [73.42, 110.0, 220.0, 329.63, 440.0] // Deep celestial Void bloom
+        : [130.81, 196.0, 261.63, 392.0]; // Open returning Overworld bloom
+    notes.forEach((hz, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx === 0 ? 'triangle' : 'sine';
+      const st = t0 + idx * 0.06;
+      osc.frequency.setValueAtTime(hz, st);
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime((idx === 0 ? 0.14 : 0.052) * gScale, st + 0.28);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 1.9);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(st);
+      osc.stop(st + 1.95);
+    });
+  }
+
+  public startVoidDomainAudio(direction: 'enter' | 'exit' = 'enter'): {
     update: (speed01: number, progress: number) => void;
     stop: () => void;
   } {
@@ -1867,13 +1991,13 @@ export class SoundEngine {
     const ctx = this.ctx;
     const t0 = ctx.currentTime;
 
-    // 1. Deep sub-bass atmospheric abyssal rumble
+    // 1. Sub-bass gravitational engine
     const subA = ctx.createOscillator();
     const subB = ctx.createOscillator();
     subA.type = 'sine';
     subB.type = 'triangle';
-    subA.frequency.setValueAtTime(58, t0);
-    subB.frequency.setValueAtTime(58.9, t0); // subtle detune = spatial hollow wobble
+    subA.frequency.setValueAtTime(56, t0);
+    subB.frequency.setValueAtTime(57.2, t0);
 
     const subFilt = ctx.createBiquadFilter();
     subFilt.type = 'lowpass';
@@ -1882,13 +2006,13 @@ export class SoundEngine {
     const subGain = ctx.createGain();
     subGain.gain.setValueAtTime(0.0001, t0);
 
-    // 2. Descending hollow spatial shimmer
+    // 2. Stereo swirling ring resonance
     const sweepL = ctx.createOscillator();
     const sweepR = ctx.createOscillator();
     sweepL.type = 'sine';
     sweepR.type = 'sine';
-    sweepL.frequency.setValueAtTime(220, t0);
-    sweepR.frequency.setValueAtTime(224.5, t0);
+    sweepL.frequency.setValueAtTime(direction === 'enter' ? 196 : 262, t0);
+    sweepR.frequency.setValueAtTime(direction === 'enter' ? 201 : 266, t0);
 
     const sweepGain = ctx.createGain();
     sweepGain.gain.setValueAtTime(0.0001, t0);
@@ -1896,14 +2020,30 @@ export class SoundEngine {
     const panL = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
     const panR = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
 
+    // 3. Relativistic cosmic tunnel slipstream noise
+    const nBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const nData = nBuf.getChannelData(0);
+    for (let i = 0; i < nData.length; i++) nData[i] = Math.random() * 2 - 1;
+    const nSrc = ctx.createBufferSource();
+    nSrc.buffer = nBuf;
+    nSrc.loop = true;
+
+    const nFilt = ctx.createBiquadFilter();
+    nFilt.type = 'bandpass';
+    nFilt.frequency.setValueAtTime(280, t0);
+    nFilt.Q.value = 1.6;
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, t0);
+
     subA.connect(subFilt);
     subB.connect(subFilt);
     subFilt.connect(subGain);
     subGain.connect(this.sfxGain);
 
     if (panL && panR) {
-      panL.pan.value = -0.65;
-      panR.pan.value = 0.65;
+      panL.pan.value = -0.72;
+      panR.pan.value = 0.72;
       sweepL.connect(panL);
       sweepR.connect(panR);
       panL.connect(sweepGain);
@@ -1914,29 +2054,41 @@ export class SoundEngine {
     }
     sweepGain.connect(this.sfxGain);
 
+    nSrc.connect(nFilt);
+    nFilt.connect(nGain);
+    nGain.connect(this.sfxGain);
+
     subA.start(t0);
     subB.start(t0);
     sweepL.start(t0);
     sweepR.start(t0);
+    nSrc.start(t0);
 
     let stopped = false;
     return {
-      update: (_speed01: number, progress: number) => {
+      update: (speed01: number, progress: number) => {
         if (stopped || !this.ctx) return;
         const now = this.ctx.currentTime;
         const p = Math.max(0, Math.min(1, progress));
-        const fade = p < 0.1 ? p / 0.1 : p > 0.92 ? Math.max(0, (1 - p) / 0.08) : 1;
-        // Gradual descent in pitch as the player sinks into the abyss
-        const subHz = 60 - p * 26;
-        const sweepHz = 230 * Math.pow(0.42, p);
-        subA.frequency.setTargetAtTime(subHz, now, 0.18);
-        subB.frequency.setTargetAtTime(subHz + 0.9 + Math.sin(p * 12) * 0.45, now, 0.18);
-        subFilt.frequency.setTargetAtTime(110 + Math.sin(p * Math.PI) * 95, now, 0.16);
-        subGain.gain.setTargetAtTime((0.08 + Math.sin(p * Math.PI) * 0.12) * gScale * fade, now, 0.16);
+        const fade = p < 0.08 ? p / 0.08 : p > 0.92 ? Math.max(0, (1 - p) / 0.08) : 1;
+        const surge = Math.max(0, Math.min(1, speed01));
 
-        sweepL.frequency.setTargetAtTime(sweepHz, now, 0.18);
-        sweepR.frequency.setTargetAtTime(sweepHz * 1.018, now, 0.18);
-        sweepGain.gain.setTargetAtTime((0.015 + Math.sin(p * Math.PI) * 0.032) * gScale * fade, now, 0.18);
+        const subHz = direction === 'enter' ? 62 - surge * 24 : 44 + surge * 18;
+        subA.frequency.setTargetAtTime(subHz, now, 0.14);
+        subB.frequency.setTargetAtTime(subHz + 1.1 + Math.sin(p * 18) * 0.7, now, 0.14);
+        subFilt.frequency.setTargetAtTime(120 + surge * 220, now, 0.14);
+        subGain.gain.setTargetAtTime((0.08 + surge * 0.15) * gScale * fade, now, 0.14);
+
+        const sweepHz =
+          direction === 'enter'
+            ? 185 + surge * 260 * (p < 0.65 ? 1 : 0.72)
+            : 280 - (1 - surge) * 90 + Math.sin(p * Math.PI) * 140;
+        sweepL.frequency.setTargetAtTime(sweepHz, now, 0.14);
+        sweepR.frequency.setTargetAtTime(sweepHz * (1.022 + surge * 0.014), now, 0.14);
+        sweepGain.gain.setTargetAtTime((0.018 + surge * 0.044) * gScale * fade, now, 0.14);
+
+        nFilt.frequency.setTargetAtTime(220 + surge * 1450, now, 0.12);
+        nGain.gain.setTargetAtTime((0.015 + surge * 0.095) * gScale * fade, now, 0.14);
       },
       stop: () => {
         if (stopped) return;
@@ -1945,41 +2097,55 @@ export class SoundEngine {
           const now = ctx.currentTime;
           subGain.gain.setTargetAtTime(0.0001, now, 0.1);
           sweepGain.gain.setTargetAtTime(0.0001, now, 0.1);
+          nGain.gain.setTargetAtTime(0.0001, now, 0.1);
           window.setTimeout(() => {
             try {
               subA.stop();
               subB.stop();
               sweepL.stop();
               sweepR.stop();
+              nSrc.stop();
               subA.disconnect();
               subB.disconnect();
               sweepL.disconnect();
               sweepR.disconnect();
+              nSrc.disconnect();
             } catch {}
-          }, 400);
+          }, 420);
         } catch {}
       },
     };
+  }
+
+  public startAbyssalDescentAudio(): {
+    update: (speed01: number, progress: number) => void;
+    stop: () => void;
+  } {
+    return this.startVoidDomainAudio('enter');
   }
 
   public playCinematicSymbolChime(toDim: 'overworld' | 'inferno' | 'void' | 'end') {
     const gScale = this.getCinematicGainScale();
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     if (toDim === 'void') {
-      // Quiet descending resonant abyssal pulse instead of bright chime
+      // Crystalline harmonic surge pulse synced with Void ring acceleration
       const t0 = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(148, t0);
-      osc.frequency.exponentialRampToValueAtTime(62, t0 + 0.85);
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.linearRampToValueAtTime(0.06 * gScale, t0 + 0.09);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.9);
-      osc.connect(gain);
-      gain.connect(this.sfxGain);
-      osc.start(t0);
-      osc.stop(t0 + 0.92);
+      [146.83, 293.66].forEach((hz, idx) => {
+        if (!this.ctx || !this.sfxGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = idx === 0 ? 'triangle' : 'sine';
+        const st = t0 + idx * 0.05;
+        osc.frequency.setValueAtTime(hz, st);
+        osc.frequency.exponentialRampToValueAtTime(hz * 1.18, st + 0.72);
+        gain.gain.setValueAtTime(0.0001, st);
+        gain.gain.linearRampToValueAtTime(0.052 * gScale, st + 0.06);
+        gain.gain.exponentialRampToValueAtTime(0.0001, st + 0.8);
+        osc.connect(gain);
+        gain.connect(this.sfxGain);
+        osc.start(st);
+        osc.stop(st + 0.84);
+      });
       return;
     }
     const t0 = this.ctx.currentTime;
@@ -2011,19 +2177,7 @@ export class SoundEngine {
     if (!this.ctx || !this.sfxGain || gScale <= 0.01) return;
     const t0 = this.ctx.currentTime;
     if (toDim === 'void') {
-      // Dramatic cold Void energy pulse revealing the Void world (no lightning, no fire)
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(112, t0);
-      osc.frequency.exponentialRampToValueAtTime(42, t0 + 1.25);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(0.22 * gScale, t0 + 0.25);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.35);
-      osc.connect(g);
-      g.connect(this.sfxGain);
-      osc.start(t0);
-      osc.stop(t0 + 1.4);
+      this.playVoidDomainReveal('enter');
       return;
     }
     // Tectonic swell as destination terrain assembles ahead
@@ -2058,23 +2212,23 @@ export class SoundEngine {
       this.playCosmicThunderStrike(1.15);
     }
     if (toDim === 'void') {
-      // Serene deep void resonance pulse upon landing
+      // Expansive cosmic Void landing chord
       const t0 = this.ctx.currentTime;
-      [65.41, 98.0, 146.83].forEach((hz, idx) => {
+      [65.41, 98.0, 146.83, 220.0].forEach((hz, idx) => {
         if (!this.ctx || !this.sfxGain) return;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
-        osc.type = 'sine';
-        const st = t0 + idx * 0.05;
+        osc.type = idx === 0 ? 'triangle' : 'sine';
+        const st = t0 + idx * 0.045;
         osc.frequency.setValueAtTime(hz, st);
-        osc.frequency.exponentialRampToValueAtTime(hz * 0.85, st + 1.45);
+        osc.frequency.exponentialRampToValueAtTime(hz * 0.92, st + 1.65);
         gain.gain.setValueAtTime(0.0001, st);
-        gain.gain.linearRampToValueAtTime(0.06 * gScale, st + 0.08);
-        gain.gain.exponentialRampToValueAtTime(0.0001, st + 1.5);
+        gain.gain.linearRampToValueAtTime(0.058 * gScale, st + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.0001, st + 1.7);
         osc.connect(gain);
         gain.connect(this.sfxGain);
         osc.start(st);
-        osc.stop(st + 1.55);
+        osc.stop(st + 1.75);
       });
       return;
     }

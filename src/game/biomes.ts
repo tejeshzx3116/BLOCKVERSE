@@ -698,7 +698,7 @@ export const BIOME_DEFS: Record<BiomeType, BiomeDefinition> = {
   },
   'The End': {
     id: 'The End',
-    label: 'The End',
+    label: 'The Void',
     surfaceBlock: BlockType.END_STONE,
     subsurfaceBlock: BlockType.END_STONE,
     underwaterBlock: BlockType.OBSIDIAN,

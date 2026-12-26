@@ -28,7 +28,7 @@ import {
   shouldConsumeDurability,
 } from './enchantments';
 import { DimensionalTravelScene, TravelRenderFrameState } from './dimensionalTravel';
-import { AbyssalDescentScene } from './transitions/abyssalDescent';
+import { VoidDomainScene } from './transitions/voidDomain';
 import { InfernoPassageScene } from './transitions/infernoPassage';
 import type { DimensionTravelController } from './transitions/types';
 import { createHeldItemModel, setItemModelAtlasTexture } from './itemModels3D';
@@ -170,12 +170,21 @@ import {
   getExitPortalBlocks,
 } from './endGen';
 import {
+  classifyDimensionTrip,
   createDefaultEndState,
   endFrameKey,
   facingFromLookDirection,
   findActivePortalNearRemovedFrame,
+  findEndPortalCenterAtVoxel,
   findStrongholdByFrame,
   findValidPortalRingAtFrame,
+  getCompletedRingCenterIfAllEyesPresent,
+  getSafeEndPortalExitPos,
+  isInfernoRoute,
+  isRiftVoidRoute,
+  isVoidDomainRoute,
+  resolveBossArenaExitAnchor,
+  resolvePlayerFrameInwardFacing,
   validateStrongholdPortalReady,
 } from './endPortal';
 import {
@@ -1312,6 +1321,12 @@ export class BlockverseEngine {
     if (dimension === 'end') {
       const guardianTexRes =
         this.isAndroid || this.isSoftwareGl || this.resolvedQuality === 'low' ? 256 : 512;
+      const crystalQuality =
+        this.isSoftwareGl || this.resolvedQuality === 'low'
+          ? 'low'
+          : this.isAndroid || this.resolvedQuality === 'medium'
+            ? 'medium'
+            : 'high';
       this.endBoss = new EndBossManager(
         this.scene,
         endState.destroyedCrystals,
@@ -1322,7 +1337,7 @@ export class BlockverseEngine {
               this.playerVel.x += kx;
               this.playerVel.y = Math.max(this.playerVel.y, ky);
               this.playerVel.z += kz;
-              this.damagePlayer(amount, 'mob', 'Ender Guardian');
+              this.damagePlayer(amount, 'mob', 'Void Guardian');
             }
           },
           onCrystalDestroyed: (index) => {
@@ -1336,7 +1351,7 @@ export class BlockverseEngine {
             } else {
               this.saveNow(false);
             }
-            this.showToast('Energy Sphere disabled!');
+            this.showToast('Void Eye Crystal shattered!');
             this.emitHud();
           },
           onDragonHit: (hp) => {
@@ -1354,7 +1369,8 @@ export class BlockverseEngine {
           },
           onSound: (kind) => this.sound.playGuardianSound(kind),
         },
-        guardianTexRes
+        guardianTexRes,
+        crystalQuality
       );
     }
 
@@ -1373,13 +1389,65 @@ export class BlockverseEngine {
       const def = createDefaultEndState(seedOverride ?? this.world.seed);
       es.portalFrames = def.portalFrames;
     }
+    const entry = es.entryPortalAnchor;
     return {
       portalFrames: es.portalFrames.map(([k, v]) => [k, { facing: v.facing, hasEye: Boolean(v.hasEye) }]),
       endPortalActivated: Boolean(es.endPortalActivated),
       activePortalKey: es.activePortalKey ?? null,
+      entryPortalAnchor:
+        entry && Number.isFinite(entry.x) && Number.isFinite(entry.y) && Number.isFinite(entry.z)
+          ? { x: Math.floor(entry.x), y: Math.floor(entry.y), z: Math.floor(entry.z) }
+          : null,
       dragonDefeated: Boolean(es.dragonDefeated),
       destroyedCrystals: Array.isArray(es.destroyedCrystals) ? [...es.destroyedCrystals] : [],
       dragonEggCollected: Boolean(es.dragonEggCollected),
+    };
+  }
+
+  private resolveBossArenaExitResult(): {
+    portal: PortalLinkRecord;
+    spawnPos: { x: number; y: number; z: number };
+    created: boolean;
+  } {
+    const es = this.getEndState(this.world.seed);
+    const worldSpawn = this.world.getSpawnPosition();
+    const anchor = resolveBossArenaExitAnchor(es, this.spawnOverride, {
+      x: worldSpawn.x,
+      y: worldSpawn.y,
+      z: worldSpawn.z,
+    });
+    const targetVec = new THREE.Vector3(anchor.x, anchor.y, anchor.z);
+    this.world.pregenerateAround(targetVec, Math.min(2, this.getRenderDistance()));
+
+    let safePos: { x: number; y: number; z: number };
+    if (anchor.source === 'entry_portal' || anchor.source === 'active_portal') {
+      safePos = getSafeEndPortalExitPos(
+        (x, y, z) => this.world.getBlock(x, y, z),
+        anchor
+      );
+    } else if (anchor.source === 'spawn_override') {
+      const sy = this.world.findSafeStandingY(anchor.x, anchor.z, anchor.y);
+      const v =
+        sy !== null
+          ? new THREE.Vector3(anchor.x, sy, anchor.z)
+          : this.world.findSafeSpawnPosition(anchor.x, anchor.z);
+      safePos = { x: v.x, y: v.y, z: v.z };
+    } else {
+      const v = this.world.findSafeSpawnPosition(anchor.x, anchor.z);
+      safePos = { x: v.x, y: v.y, z: v.z };
+    }
+
+    return {
+      portal: {
+        id: `end_return:${Math.floor(anchor.x)},${Math.floor(anchor.y)},${Math.floor(anchor.z)}`,
+        dim: 'overworld',
+        x: Math.floor(anchor.x),
+        y: Math.floor(anchor.y),
+        z: Math.floor(anchor.z),
+        axis: 'x',
+      },
+      spawnPos: safePos,
+      created: false,
     };
   }
 
@@ -1426,7 +1494,7 @@ export class BlockverseEngine {
         );
       }
     }
-    this.showToast('End Portal deactivated');
+    this.showToast('Void Portal deactivated');
   }
 
   private handleEnderDragonDefeated() {
@@ -1461,7 +1529,7 @@ export class BlockverseEngine {
       }
       this.addXp(500);
       this.sound.playEndPortalActivate();
-      this.showToast('Ender Guardian defeated! Exit Portal & Trophy unlocked!');
+      this.showToast('Void Guardian defeated! Exit Portal & Trophy unlocked!');
       if (this.mpActive) {
         this.mpHooks?.onEndDragonDefeat?.();
       } else {
@@ -1529,7 +1597,7 @@ export class BlockverseEngine {
     this.spawnColorBurst(center, '#a855f7', 36, 9.5);
     this.spawnColorBurst(center, '#2dd4bf', 24, 7.5);
     this.sound.playEndPortalActivate();
-    this.showToast('End Portal Activated! Step in to enter The End.');
+    this.showToast('Void Portal Activated! Step in to enter The Void.');
     if (this.mpActive) {
       this.mpHooks?.onEndPortalLit?.(es.activePortalKey, centerX, centerY, centerZ);
     } else {
@@ -1925,7 +1993,7 @@ export class BlockverseEngine {
       [0, 0.26],
       [0, -0.26],
     ];
-    const heights = [0.15, 0.9, Math.max(1.2, this.eyeHeight)];
+    const heights = [0.02, 0.15, 0.9, Math.max(1.2, this.eyeHeight)];
     for (const h of heights) {
       const py = Math.floor(this.playerPos.y + h);
       for (const [ox, oz] of offsets) {
@@ -1933,7 +2001,7 @@ export class BlockverseEngine {
         const pz = Math.floor(this.playerPos.z + oz);
         const blk = this.world.getBlock(px, py, pz);
         if (blk === BlockType.END_PORTAL) {
-          return { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z, axis: 'x', kind: 'end' };
+          return { x: px, y: py, z: pz, axis: 'x', kind: 'end' };
         }
         if (blk === BlockType.VOID_PORTAL) {
           const hasX =
@@ -1970,22 +2038,67 @@ export class BlockverseEngine {
 
     const fromDim = this.activeDimension;
     const seed = this.world.seed;
+    const route = classifyDimensionTrip(fromDim, targetDim);
+    const usesVoidDomainScene = isVoidDomainRoute(route);
+    const voidDirection: 'enter' | 'exit' =
+      route === 'boss_void_enter' || route === 'rift_void_enter' ? 'enter' : 'exit';
+
+    // Capture exact Overworld 3x3 Stronghold/Creative Void Portal center BEFORE swapping worlds
+    if (route === 'boss_void_enter') {
+      const snapped =
+        findEndPortalCenterAtVoxel(fromAnchor.x, fromAnchor.y, fromAnchor.z, (x, y, z) =>
+          this.world.getBlock(x, y, z)
+        ) ?? {
+          x: Math.floor(fromAnchor.x),
+          y: Math.floor(fromAnchor.y),
+          z: Math.floor(fromAnchor.z),
+        };
+      const es = this.getEndState(seed);
+      es.entryPortalAnchor = snapped;
+      this.dimensionData.end.endState = es;
+    }
 
     // 1. Preserve origin dimension edits & containers cleanly (player inventory/stats stay intact)
     this.snapshotActiveDimension();
 
-    // 2. Coordinate destination: fixed arrival island for The End, Void destination via voidPortal, else 1:8 Inferno portal scaling
-    const isVoidTrip = targetDim === 'void' || fromDim === 'void';
+    // 2. Coordinate destination per isolated dimension route:
+    //    - boss_void_enter: fixed arrival dais in The Void boss arena
+    //    - boss_void_exit:  exact saved Overworld Stronghold/Creative Void Portal (NEVER Inferno!)
+    //    - rift_void_*:     independent Rift Obsidian Void portal resolver
+    //    - inferno_*:       independent 1:8 scaled Inferno portal resolver
     const destScaled =
-      targetDim === 'end'
+      route === 'boss_void_enter'
         ? { x: Math.floor(END_ARRIVAL_SPAWN.x), z: Math.floor(END_ARRIVAL_SPAWN.z) }
-        : fromDim === 'end' && targetDim === 'overworld'
-          ? {
-              x: Math.floor(this.spawnOverride?.x ?? 0),
-              z: Math.floor(this.spawnOverride?.z ?? 0),
-            }
-          : isVoidTrip
-            ? resolveVoidPortalDestination(fromAnchor, fromDim, targetDim)
+        : route === 'boss_void_exit'
+          ? (() => {
+              const es = this.getEndState(seed);
+              const anchor = resolveBossArenaExitAnchor(es, this.spawnOverride, {
+                x: 0,
+                y: 48,
+                z: 0,
+              });
+              return { x: Math.floor(anchor.x), z: Math.floor(anchor.z) };
+            })()
+          : isRiftVoidRoute(route)
+            ? (() => {
+                if (route === 'rift_void_exit') {
+                  const linked = this.voidPortals.find(
+                    (p) =>
+                      p.dim === 'void' &&
+                      p.linkedDim === 'overworld' &&
+                      Number.isFinite(p.linkedX) &&
+                      Number.isFinite(p.linkedZ) &&
+                      Math.hypot(p.x - fromAnchor.x, p.z - fromAnchor.z) <= 28
+                  );
+                  if (linked) {
+                    return resolveVoidPortalDestination(fromAnchor, fromDim, targetDim, {
+                      x: linked.linkedX!,
+                      z: linked.linkedZ!,
+                    });
+                  }
+                }
+                return resolveVoidPortalDestination(fromAnchor, fromDim, targetDim);
+              })()
             : scalePortalCoords(fromAnchor.x, fromAnchor.z, fromDim, targetDim);
 
     // 3. Swap VoxelWorld & restore target dimension container state
@@ -2011,31 +2124,22 @@ export class BlockverseEngine {
     this.placementPreviewBox.visible = false;
     if (this.localPlayerModel) this.localPlayerModel.root.visible = false;
 
-    // Overworld uses a normal, clean fast entry — no dramatic dimensional travel cinematic or thunder.
-    if (targetDim === 'overworld') {
+    // ONLY Inferno -> Overworld uses the fast Inferno return path.
+    // Both Stronghold Boss-Arena Void exits AND Rift Void exits play the full 9s reversed Void Domain tunnel!
+    if (route === 'inferno_exit') {
       this.world.pregenerateAround(
         new THREE.Vector3(destScaled.x, 48, destScaled.z),
         Math.min(2, this.getRenderDistance())
       );
-      const result = isVoidTrip
-        ? findOrCreateVoidReturnPortal(
-            this.world,
-            'overworld',
-            destScaled.x,
-            destScaled.z,
-            fromAnchor.axis,
-            this.voidPortals,
-            { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
-          )
-        : findOrCreateReturnPortal(
-            this.world,
-            'overworld',
-            destScaled.x,
-            destScaled.z,
-            fromAnchor.axis,
-            this.portals,
-            { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
-          );
+      const result = findOrCreateReturnPortal(
+        this.world,
+        'overworld',
+        destScaled.x,
+        destScaled.z,
+        fromAnchor.axis,
+        this.portals,
+        { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
+      );
       this.finalizePortalArrival('overworld', fromDim, fromAnchor, result);
       return;
     }
@@ -2049,16 +2153,21 @@ export class BlockverseEngine {
         graphics: this.resolvedQuality,
         isSoftwareGl: this.isSoftwareGl,
       };
-      const travelScene: DimensionTravelController =
-        targetDim === 'void'
-          ? new AbyssalDescentScene(this.localAppearance, w / h, travelQuality)
-          : targetDim === 'inferno'
-            ? new InfernoPassageScene(this.localAppearance, w / h, travelQuality)
-            : new DimensionalTravelScene(targetDim, this.localAppearance, w / h, travelQuality);
+      const travelScene: DimensionTravelController = usesVoidDomainScene
+        ? new VoidDomainScene(this.localAppearance, w / h, travelQuality, voidDirection)
+        : route === 'inferno_enter'
+          ? new InfernoPassageScene(this.localAppearance, w / h, travelQuality)
+          : new DimensionalTravelScene(targetDim, this.localAppearance, w / h, travelQuality);
 
       this.sound.setCinematicVolume(this.settings.cinematicVolume ?? 0.85);
-      this.sound.playCinematicBuildup(targetDim);
-      const flightAudio = this.sound.startCinematicFlightLoop(targetDim);
+      if (usesVoidDomainScene) {
+        this.sound.playVoidDomainBuildup(voidDirection);
+      } else {
+        this.sound.playCinematicBuildup(targetDim);
+      }
+      const flightAudio = usesVoidDomainScene
+        ? this.sound.startVoidDomainAudio(voidDirection)
+        : this.sound.startCinematicFlightLoop(targetDim);
 
       this.travelSession = {
         scene: travelScene,
@@ -2078,31 +2187,55 @@ export class BlockverseEngine {
       };
       this.emitHud();
     } catch {
-      // Safe fallback if the 3D travel scene ever fails to initialize
-      this.world.pregenerateAround(
-        new THREE.Vector3(destScaled.x, 48, destScaled.z),
-        Math.min(2, this.getRenderDistance())
-      );
-      const result = isVoidTrip
-        ? findOrCreateVoidReturnPortal(
-            this.world,
-            targetDim === 'void' ? 'void' : 'overworld',
-            destScaled.x,
-            destScaled.z,
-            fromAnchor.axis,
-            this.voidPortals,
-            { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
-          )
-        : findOrCreateReturnPortal(
-            this.world,
-            targetDim,
-            destScaled.x,
-            destScaled.z,
-            fromAnchor.axis,
-            this.portals,
-            { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
-          );
-      this.finalizePortalArrival(targetDim, fromDim, fromAnchor, result);
+      // Safe fallback if the 3D travel scene ever fails to initialize — strictly isolated by route
+      if (route === 'boss_void_enter') {
+        this.world.pregenerateAround(END_ARRIVAL_SPAWN, Math.min(2, this.getRenderDistance()));
+        this.finalizePortalArrival(targetDim, fromDim, fromAnchor, {
+          portal: {
+            id: 'end:spawn',
+            dim: 'end',
+            x: Math.floor(END_ARRIVAL_SPAWN.x),
+            y: Math.floor(END_ARRIVAL_SPAWN.y),
+            z: Math.floor(END_ARRIVAL_SPAWN.z),
+            axis: 'x',
+          },
+          spawnPos: { x: END_ARRIVAL_SPAWN.x, y: END_ARRIVAL_SPAWN.y, z: END_ARRIVAL_SPAWN.z },
+          created: false,
+        });
+      } else if (route === 'boss_void_exit') {
+        const result = this.resolveBossArenaExitResult();
+        this.finalizePortalArrival(targetDim, fromDim, fromAnchor, result);
+      } else if (isRiftVoidRoute(route)) {
+        this.world.pregenerateAround(
+          new THREE.Vector3(destScaled.x, 48, destScaled.z),
+          Math.min(2, this.getRenderDistance())
+        );
+        const result = findOrCreateVoidReturnPortal(
+          this.world,
+          targetDim === 'void' ? 'void' : 'overworld',
+          destScaled.x,
+          destScaled.z,
+          fromAnchor.axis,
+          this.voidPortals,
+          { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
+        );
+        this.finalizePortalArrival(targetDim, fromDim, fromAnchor, result);
+      } else {
+        this.world.pregenerateAround(
+          new THREE.Vector3(destScaled.x, 48, destScaled.z),
+          Math.min(2, this.getRenderDistance())
+        );
+        const result = findOrCreateReturnPortal(
+          this.world,
+          targetDim,
+          destScaled.x,
+          destScaled.z,
+          fromAnchor.axis,
+          this.portals,
+          { dim: fromDim, x: fromAnchor.x, y: fromAnchor.y, z: fromAnchor.z }
+        );
+        this.finalizePortalArrival(targetDim, fromDim, fromAnchor, result);
+      }
     }
   }
 
@@ -2112,8 +2245,9 @@ export class BlockverseEngine {
     fromAnchor: { x: number; y: number; z: number; axis: 'x' | 'z' },
     result: { portal: PortalLinkRecord; spawnPos: { x: number; y: number; z: number }; created: boolean }
   ) {
-    const isVoidTrip = targetDim === 'void' || fromDim === 'void';
-    if (isVoidTrip) {
+    const route = classifyDimensionTrip(fromDim, targetDim);
+    // Strict registry isolation: Boss-Arena Void ('end') NEVER writes to Inferno `portals` or Rift `voidPortals`
+    if (isRiftVoidRoute(route)) {
       this.upsertVoidPortalRecord(result.portal);
       const originId = `${fromDim}:${Math.floor(fromAnchor.x)},${Math.floor(fromAnchor.y)},${Math.floor(fromAnchor.z)}`;
       const existingOrigin = this.voidPortals.find((p) => p.id === originId);
@@ -2123,7 +2257,7 @@ export class BlockverseEngine {
         existingOrigin.linkedY = result.portal.y;
         existingOrigin.linkedZ = result.portal.z;
       }
-    } else {
+    } else if (isInfernoRoute(route)) {
       this.upsertPortalRecord(result.portal);
       const originId = `${fromDim}:${Math.floor(fromAnchor.x)},${Math.floor(fromAnchor.y)},${Math.floor(fromAnchor.z)}`;
       const existingOrigin = this.portals.find((p) => p.id === originId);
@@ -2189,7 +2323,7 @@ export class BlockverseEngine {
       targetDim === 'inferno'
         ? 'Entered the INFERNO dimension'
         : targetDim === 'end'
-          ? 'Entered THE END'
+          ? 'Entered THE VOID'
           : targetDim === 'void'
             ? 'Entered THE VOID'
             : 'Returned to the Overworld'
@@ -2234,7 +2368,8 @@ export class BlockverseEngine {
     // Ensure portal result exists even if finishing early via fallback
     let result = session.portalResult;
     if (!result) {
-      if (session.toDim === 'end') {
+      const route = classifyDimensionTrip(session.fromDim, session.toDim);
+      if (route === 'boss_void_enter') {
         this.world.pregenerateAround(END_ARRIVAL_SPAWN, Math.min(2, this.getRenderDistance()));
         result = {
           portal: {
@@ -2248,66 +2383,46 @@ export class BlockverseEngine {
           spawnPos: { x: END_ARRIVAL_SPAWN.x, y: END_ARRIVAL_SPAWN.y, z: END_ARRIVAL_SPAWN.z },
           created: false,
         };
-      } else if (session.fromDim === 'end' && session.toDim === 'overworld') {
-        const retTarget = this.spawnOverride
-          ? new THREE.Vector3(this.spawnOverride.x, this.spawnOverride.y, this.spawnOverride.z)
-          : this.world.getSpawnPosition();
-        this.world.pregenerateAround(retTarget, Math.min(2, this.getRenderDistance()));
-        const safe = this.spawnOverride
-          ? (() => {
-              const sy = this.world.findSafeStandingY(retTarget.x, retTarget.z, retTarget.y);
-              return sy !== null
-                ? new THREE.Vector3(retTarget.x, sy, retTarget.z)
-                : this.world.findSafeSpawnPosition(retTarget.x, retTarget.z);
-            })()
-          : this.world.findSafeSpawnPosition(retTarget.x, retTarget.z);
-        result = {
-          portal: {
-            id: `overworld:${Math.floor(safe.x)},${Math.floor(safe.y)},${Math.floor(safe.z)}`,
-            dim: 'overworld',
-            x: Math.floor(safe.x),
-            y: Math.floor(safe.y),
-            z: Math.floor(safe.z),
-            axis: 'x',
-          },
-          spawnPos: { x: safe.x, y: safe.y, z: safe.z },
-          created: false,
-        };
+      } else if (route === 'boss_void_exit') {
+        result = this.resolveBossArenaExitResult();
+      } else if (isRiftVoidRoute(route)) {
+        this.world.pregenerateAround(
+          new THREE.Vector3(session.destScaled.x, 48, session.destScaled.z),
+          Math.min(2, this.getRenderDistance())
+        );
+        result = findOrCreateVoidReturnPortal(
+          this.world,
+          session.toDim === 'void' ? 'void' : 'overworld',
+          session.destScaled.x,
+          session.destScaled.z,
+          session.fromAnchor.axis,
+          this.voidPortals,
+          {
+            dim: session.fromDim,
+            x: session.fromAnchor.x,
+            y: session.fromAnchor.y,
+            z: session.fromAnchor.z,
+          }
+        );
       } else {
         this.world.pregenerateAround(
           new THREE.Vector3(session.destScaled.x, 48, session.destScaled.z),
           Math.min(2, this.getRenderDistance())
         );
-        const isVoidTrip = session.toDim === 'void' || session.fromDim === 'void';
-        result = isVoidTrip
-          ? findOrCreateVoidReturnPortal(
-              this.world,
-              session.toDim === 'void' ? 'void' : 'overworld',
-              session.destScaled.x,
-              session.destScaled.z,
-              session.fromAnchor.axis,
-              this.voidPortals,
-              {
-                dim: session.fromDim,
-                x: session.fromAnchor.x,
-                y: session.fromAnchor.y,
-                z: session.fromAnchor.z,
-              }
-            )
-          : findOrCreateReturnPortal(
-              this.world,
-              session.toDim,
-              session.destScaled.x,
-              session.destScaled.z,
-              session.fromAnchor.axis,
-              this.portals,
-              {
-                dim: session.fromDim,
-                x: session.fromAnchor.x,
-                y: session.fromAnchor.y,
-                z: session.fromAnchor.z,
-              }
-            );
+        result = findOrCreateReturnPortal(
+          this.world,
+          session.toDim,
+          session.destScaled.x,
+          session.destScaled.z,
+          session.fromAnchor.axis,
+          this.portals,
+          {
+            dim: session.fromDim,
+            x: session.fromAnchor.x,
+            y: session.fromAnchor.y,
+            z: session.fromAnchor.z,
+          }
+        );
       }
     }
 
@@ -2704,6 +2819,17 @@ export class BlockverseEngine {
                 : createDefaultEndState(save.seed).portalFrames,
               endPortalActivated: Boolean(save.end.endState.endPortalActivated),
               activePortalKey: save.end.endState.activePortalKey ?? null,
+              entryPortalAnchor:
+                save.end.endState.entryPortalAnchor &&
+                Number.isFinite(save.end.endState.entryPortalAnchor.x) &&
+                Number.isFinite(save.end.endState.entryPortalAnchor.y) &&
+                Number.isFinite(save.end.endState.entryPortalAnchor.z)
+                  ? {
+                      x: Math.floor(save.end.endState.entryPortalAnchor.x),
+                      y: Math.floor(save.end.endState.entryPortalAnchor.y),
+                      z: Math.floor(save.end.endState.entryPortalAnchor.z),
+                    }
+                  : null,
               dragonDefeated: Boolean(save.end.endState.dragonDefeated),
               destroyedCrystals: Array.isArray(save.end.endState.destroyedCrystals)
                 ? [...save.end.endState.destroyedCrystals]
@@ -4300,7 +4426,7 @@ export class BlockverseEngine {
     if (this.activeDimension === 'end' && this.endBoss && !this.endBoss.defeated) {
       const strengthBonus = this.hasEffect('strength') ? 5 : 0;
       const dmg = (overrideDmg ?? held?.attackDamage ?? 2) + strengthBonus;
-      if (this.endBoss.tryDestroyCrystal(this.camera.position, _lookDir, Math.max(effectiveRange, 5.2))) {
+      if (this.endBoss.tryDestroyCrystal(this.camera.position, _lookDir, Math.max(effectiveRange, 7.2))) {
         this.attackCooldown = 0.32;
         this.swingProgress = 1;
         this.sound.playAttack();
@@ -4460,7 +4586,7 @@ export class BlockverseEngine {
         }
         this.showToast(
           launched.dist < 18
-            ? 'Stronghold End Portal is directly below!'
+            ? 'Stronghold Void Portal is directly below!'
             : `Eye flies toward Stronghold (~${Math.round(launched.dist)}m)`
         );
         return true;
@@ -4639,9 +4765,10 @@ export class BlockverseEngine {
         }
         const hit = this.world.raycastVoxel(this.camera.position, _lookDir, 6.0);
         if (!hit) return false;
-        const px = hit.blockPos.x + hit.normal.x;
-        const py = hit.blockPos.y + hit.normal.y;
-        const pz = hit.blockPos.z + hit.normal.z;
+        const replacingFlora = this.isReplaceableVegetation(hit.blockType);
+        const px = replacingFlora ? hit.blockPos.x : hit.blockPos.x + hit.normal.x;
+        const py = replacingFlora ? hit.blockPos.y : hit.blockPos.y + hit.normal.y;
+        const pz = replacingFlora ? hit.blockPos.z : hit.blockPos.z + hit.normal.z;
         const frame = igniteVoidPortalFrame(this.world, px, py, pz);
         if (!frame) {
           this.showToast('Build a rectangular Rift Obsidian frame (min 2×3 opening)');
@@ -4980,11 +5107,60 @@ export class BlockverseEngine {
       );
       const frameMap = this.getEndFrameMap();
       const existing = frameMap.get(fKey);
-      const facing: EndFrameFacing = existing?.facing ?? found?.slot.facing ?? facingFromLookDirection(_lookDir.x, _lookDir.z);
+      const facing: EndFrameFacing =
+        existing?.facing ??
+        found?.slot.facing ??
+        resolvePlayerFrameInwardFacing(
+          hit.blockPos.x,
+          hit.blockPos.y,
+          hit.blockPos.z,
+          (x, y, z) => this.world.getBlock(x, y, z),
+          facingFromLookDirection(_lookDir.x, _lookDir.z)
+        );
+
+      const orientRingAndActivate = (
+        centerX: number,
+        centerY: number,
+        centerZ: number,
+        slots: Array<{ key: string; wx: number; wy: number; wz: number; facing: EndFrameFacing }>
+      ) => {
+        for (const s of slots) {
+          this.setEndFrameMeta(s.key, { facing: s.facing, hasEye: true });
+          if (this.mpActive) {
+            this.mpHooks?.onEndFrameFill?.(s.wx, s.wy, s.wz, s.facing);
+          }
+        }
+        this.endFrameSyncAccum = 1;
+        this.activatePortalAt(centerX, centerY, centerZ);
+      };
 
       if (existing?.hasEye) {
+        const completed = getCompletedRingCenterIfAllEyesPresent(
+          hit.blockPos.x,
+          hit.blockPos.y,
+          hit.blockPos.z,
+          (x, y, z) => this.world.getBlock(x, y, z),
+          frameMap
+        );
+        if (completed) {
+          const alreadyLit =
+            this.world.getBlock(completed.centerX, completed.centerY, completed.centerZ) ===
+            BlockType.END_PORTAL;
+          if (!alreadyLit) {
+            orientRingAndActivate(
+              completed.centerX,
+              completed.centerY,
+              completed.centerZ,
+              completed.slots
+            );
+            this.placeCooldown = 0.24;
+            this.swingProgress = 1;
+            this.emitHud();
+            return;
+          }
+        }
         this.placeCooldown = 0.2;
-        this.showToast('This End Portal Frame already holds an Eye of Ender');
+        this.showToast('This Void Portal Frame already holds an Eye of Ender');
         return;
       }
       if (slot?.item === 'eye_of_ender' && slot.count > 0) {
@@ -5009,27 +5185,57 @@ export class BlockverseEngine {
               newMap
             )
           : null;
-        const ready = ringCheck.ready || Boolean(strongholdCheck?.ready);
+        const completedAnyFacing =
+          !ringCheck.ready && !strongholdCheck?.ready
+            ? getCompletedRingCenterIfAllEyesPresent(
+                hit.blockPos.x,
+                hit.blockPos.y,
+                hit.blockPos.z,
+                (x, y, z) => this.world.getBlock(x, y, z),
+                newMap
+              )
+            : null;
+        const ready = ringCheck.ready || Boolean(strongholdCheck?.ready) || Boolean(completedAnyFacing);
         const targetCenter = ringCheck.ready
           ? { x: ringCheck.centerX, y: ringCheck.centerY, z: ringCheck.centerZ }
-          : found
-            ? { x: found.site.centerX, y: found.site.centerY, z: found.site.centerZ }
-            : null;
-        const filledCount = Math.max(ringCheck.filledCount, strongholdCheck?.filledCount ?? 0, 1);
-        this.sound.playEndFrameFill(filledCount);
+          : completedAnyFacing
+            ? {
+                x: completedAnyFacing.centerX,
+                y: completedAnyFacing.centerY,
+                z: completedAnyFacing.centerZ,
+              }
+            : found
+              ? { x: found.site.centerX, y: found.site.centerY, z: found.site.centerZ }
+              : null;
+        const displayCount = Math.max(
+          ringCheck.eyeCount,
+          ringCheck.filledCount,
+          strongholdCheck?.filledCount ?? 0,
+          1
+        );
+        this.sound.playEndFrameFill(displayCount);
         this.spawnColorBurst(
           new THREE.Vector3(hit.blockPos.x + 0.5, hit.blockPos.y + 0.95, hit.blockPos.z + 0.5),
           '#2dd4bf',
           10,
           3.8
         );
-        if (this.mpActive) {
+        if (this.mpActive && !completedAnyFacing) {
           this.mpHooks?.onEndFrameFill?.(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, facing);
         }
         if (ready && targetCenter) {
-          this.activatePortalAt(targetCenter.x, targetCenter.y, targetCenter.z);
+          if (completedAnyFacing) {
+            orientRingAndActivate(
+              completedAnyFacing.centerX,
+              completedAnyFacing.centerY,
+              completedAnyFacing.centerZ,
+              completedAnyFacing.slots
+            );
+          } else {
+            this.activatePortalAt(targetCenter.x, targetCenter.y, targetCenter.z);
+          }
         } else {
-          this.showToast(`Inserted Eye of Ender (${filledCount}/12)`);
+          this.showToast(`Inserted Eye of Ender (${displayCount}/12)`);
           if (!this.mpActive) this.saveNow(false);
         }
         this.placeCooldown = 0.24;
@@ -5069,7 +5275,7 @@ export class BlockverseEngine {
     // 4. Place block on targeted face (End Portal Frame placement restricted strictly to Creative mode)
     if (!def.isBlock || def.blockType === undefined || !hit) return;
     if (def.blockType === BlockType.END_PORTAL_FRAME && this.gameMode !== 'creative') {
-      this.showToast('End Portal Frames can only be placed in Creative mode');
+      this.showToast('Void Portal Frames can only be placed in Creative mode');
       return;
     }
 
@@ -5088,8 +5294,14 @@ export class BlockverseEngine {
       } else if (def.blockType === BlockType.FURNACE && !this.furnaces.has(posKey)) {
         this.furnaces.set(posKey, createEmptyFurnaceState());
       } else if (def.blockType === BlockType.END_PORTAL_FRAME) {
-        // Minecraft-style: newly placed End Portal Frame faces back toward the player
-        const facing = facingFromLookDirection(_lookDir.x, _lookDir.z);
+        // Snap newly placed End Portal Frames inward when building a 3x3 ring; otherwise face back toward player
+        const facing = resolvePlayerFrameInwardFacing(
+          px,
+          py,
+          pz,
+          (x, y, z) => this.world.getBlock(x, y, z),
+          facingFromLookDirection(_lookDir.x, _lookDir.z)
+        );
         this.setEndFrameMeta(posKey, { facing, hasEye: false });
         this.endFrameSyncAccum = 1;
       }
@@ -6629,6 +6841,11 @@ export class BlockverseEngine {
       try {
         session.elapsed += dt;
 
+        const sessionRoute = classifyDimensionTrip(session.fromDim, session.toDim);
+        const isVoidTravel = isVoidDomainRoute(sessionRoute);
+        const voidDir: 'enter' | 'exit' =
+          sessionRoute === 'boss_void_enter' || sessionRoute === 'rift_void_enter' ? 'enter' : 'exit';
+
         // Staged non-blocking destination chunk generation during Act I–III
         if (!session.chunksReady) {
           const step = this.world.stepPregenerateAround(
@@ -6637,9 +6854,8 @@ export class BlockverseEngine {
             this.isSoftwareGl ? 1 : 2
           );
           if (step.done) {
-            const isVoidTrip = session.toDim === 'void' || session.fromDim === 'void';
             const result =
-              session.toDim === 'end'
+              sessionRoute === 'boss_void_enter'
                 ? {
                     portal: {
                       id: 'end:spawn',
@@ -6652,35 +6868,37 @@ export class BlockverseEngine {
                     spawnPos: { x: END_ARRIVAL_SPAWN.x, y: END_ARRIVAL_SPAWN.y, z: END_ARRIVAL_SPAWN.z },
                     created: false,
                   }
-                : isVoidTrip
-                  ? findOrCreateVoidReturnPortal(
-                      this.world,
-                      session.toDim === 'void' ? 'void' : 'overworld',
-                      session.destScaled.x,
-                      session.destScaled.z,
-                      session.fromAnchor.axis,
-                      this.voidPortals,
-                      {
-                        dim: session.fromDim,
-                        x: session.fromAnchor.x,
-                        y: session.fromAnchor.y,
-                        z: session.fromAnchor.z,
-                      }
-                    )
-                  : findOrCreateReturnPortal(
-                      this.world,
-                      session.toDim,
-                      session.destScaled.x,
-                      session.destScaled.z,
-                      session.fromAnchor.axis,
-                      this.portals,
-                      {
-                        dim: session.fromDim,
-                        x: session.fromAnchor.x,
-                        y: session.fromAnchor.y,
-                        z: session.fromAnchor.z,
-                      }
-                    );
+                : sessionRoute === 'boss_void_exit'
+                  ? this.resolveBossArenaExitResult()
+                  : isRiftVoidRoute(sessionRoute)
+                    ? findOrCreateVoidReturnPortal(
+                        this.world,
+                        session.toDim === 'void' ? 'void' : 'overworld',
+                        session.destScaled.x,
+                        session.destScaled.z,
+                        session.fromAnchor.axis,
+                        this.voidPortals,
+                        {
+                          dim: session.fromDim,
+                          x: session.fromAnchor.x,
+                          y: session.fromAnchor.y,
+                          z: session.fromAnchor.z,
+                        }
+                      )
+                    : findOrCreateReturnPortal(
+                        this.world,
+                        session.toDim,
+                        session.destScaled.x,
+                        session.destScaled.z,
+                        session.fromAnchor.axis,
+                        this.portals,
+                        {
+                          dim: session.fromDim,
+                          x: session.fromAnchor.x,
+                          y: session.fromAnchor.y,
+                          z: session.fromAnchor.z,
+                        }
+                      );
             session.portalResult = result;
             this.playerPos.set(result.spawnPos.x, result.spawnPos.y, result.spawnPos.z);
             this.world.group.visible = true;
@@ -6705,9 +6923,14 @@ export class BlockverseEngine {
 
         if (state.symbolPulseIndex > session.lastSymbolMilestone) {
           session.lastSymbolMilestone = state.symbolPulseIndex;
-          this.sound.playCinematicSymbolChime(session.toDim);
+          if (isVoidTravel && state.symbolPulseIndex === 2) {
+            this.sound.playVoidHorizonBoom(voidDir);
+          } else {
+            this.sound.playCinematicSymbolChime(isVoidTravel ? 'void' : session.toDim);
+          }
         }
         if (
+          !isVoidTravel &&
           session.toDim === 'end' &&
           (state.thunderStrikeIndex ?? 0) > session.lastThunderStrike
         ) {
@@ -6718,7 +6941,11 @@ export class BlockverseEngine {
         }
         if (state.enteredMaterialise && !session.enteredMaterialise) {
           session.enteredMaterialise = true;
-          this.sound.playCinematicMaterialise(session.toDim);
+          if (isVoidTravel) {
+            this.sound.playVoidDomainReveal(voidDir);
+          } else {
+            this.sound.playCinematicMaterialise(session.toDim);
+          }
         }
 
         if (state.worldVisible && session.chunksReady && session.portalResult) {
@@ -6731,25 +6958,41 @@ export class BlockverseEngine {
             this.world.getTorchPositions(),
             this.gameMode === 'survival'
           );
-          // Smooth aerial descent approaching the real safe arrival platform & portal
           const ease = 1 - Math.pow(1 - state.worldReveal01, 2.2);
           const backX = Math.sin(this.yaw);
           const backZ = Math.cos(this.yaw);
-          const approachDist = THREE.MathUtils.lerp(24, 1.2, ease);
-          const approachY = THREE.MathUtils.lerp(sp.y + 18, sp.y + this.eyeHeight, ease);
-          this.travelApproachCamPos.set(
-            sp.x + backX * approachDist,
-            approachY,
-            sp.z + backZ * approachDist
-          );
-          this.travelApproachCamLook.set(
-            sp.x - backX * 4,
-            sp.y + THREE.MathUtils.lerp(2.2, this.eyeHeight - 0.15, ease),
-            sp.z - backZ * 4
-          );
+          if (isVoidTravel) {
+            // Straight-axis horizontal glide emerging directly out of the black-hole gateway center
+            const approachDist = THREE.MathUtils.lerp(7.2, 0.0, ease);
+            this.travelApproachCamPos.set(
+              sp.x + backX * approachDist,
+              sp.y + this.eyeHeight,
+              sp.z + backZ * approachDist
+            );
+            this.travelApproachCamLook.set(
+              sp.x - backX * 8,
+              sp.y + this.eyeHeight - 0.12,
+              sp.z - backZ * 8
+            );
+            this.camera.fov = THREE.MathUtils.lerp(74, this.settings.fov, ease);
+          } else {
+            // Smooth aerial descent approaching the real safe arrival platform & portal
+            const approachDist = THREE.MathUtils.lerp(24, 1.2, ease);
+            const approachY = THREE.MathUtils.lerp(sp.y + 18, sp.y + this.eyeHeight, ease);
+            this.travelApproachCamPos.set(
+              sp.x + backX * approachDist,
+              approachY,
+              sp.z + backZ * approachDist
+            );
+            this.travelApproachCamLook.set(
+              sp.x - backX * 4,
+              sp.y + THREE.MathUtils.lerp(2.2, this.eyeHeight - 0.15, ease),
+              sp.z - backZ * 4
+            );
+            this.camera.fov = THREE.MathUtils.lerp(76, this.settings.fov, ease);
+          }
           this.camera.position.copy(this.travelApproachCamPos);
           this.camera.lookAt(this.travelApproachCamLook);
-          this.camera.fov = THREE.MathUtils.lerp(76, this.settings.fov, ease);
           this.camera.updateProjectionMatrix();
         }
 
@@ -8478,7 +8721,7 @@ export class BlockverseEngine {
         }
       }
       this.sound.playEndPortalActivate();
-      this.showToast('A teammate activated the End Portal!');
+      this.showToast('A teammate activated the Void Portal!');
     }
   }
 

@@ -262,22 +262,20 @@ export const GameHud: React.FC<GameHudProps> = ({
             </span>
           )}
           {hud.dimension === 'end' && (
-            <span className="rounded bg-fuchsia-800/45 border border-fuchsia-400/50 px-1 py-0 text-[9px] font-bold tracking-wide text-fuchsia-200">
-              END
+            <span className="rounded bg-violet-700/40 border border-violet-400/50 px-1 py-0 text-[9px] font-bold tracking-wide text-violet-200">
+              VOID
             </span>
           )}
           <span
             className={
               hud.dimension === 'inferno'
                 ? 'text-orange-300 font-semibold'
-                : hud.dimension === 'void'
+                : hud.dimension === 'void' || hud.dimension === 'end'
                   ? 'text-violet-300 font-semibold'
-                  : hud.dimension === 'end'
-                    ? 'text-fuchsia-300 font-semibold'
-                    : 'text-emerald-300 font-semibold'
+                  : 'text-emerald-300 font-semibold'
             }
           >
-            {hud.biome}
+            {hud.biome === 'The End' ? 'The Void' : hud.biome}
           </span>
           <span className="text-slate-400">·</span>
           <span
@@ -293,11 +291,9 @@ export const GameHud: React.FC<GameHudProps> = ({
           <span className="text-slate-200 hidden sm:inline">
             {hud.dimension === 'inferno'
               ? 'Inferno'
-              : hud.dimension === 'void'
-                ? 'Cosmic Abyss'
-                : hud.dimension === 'end'
-                  ? 'The End'
-                  : `Day ${hud.dayCount} · ${hud.isRaining ? 'Rain' : hud.timeLabel}`}
+              : hud.dimension === 'void' || hud.dimension === 'end'
+                ? 'The Void'
+                : `Day ${hud.dayCount} · ${hud.isRaining ? 'Rain' : hud.timeLabel}`}
           </span>
         </div>
         {hud.dimension === 'void' && hud.gravityMode && hud.gravityMode !== 'normal' && (

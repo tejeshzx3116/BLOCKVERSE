@@ -475,13 +475,8 @@ export const MultiplayerHud: React.FC<MultiplayerHudProps> = ({
                       </span>
                     )}
                     {p.dimension === 'end' && (
-                      <span className="rounded bg-fuchsia-700/45 px-1 py-0 text-[9px] font-bold text-fuchsia-200">
-                        END
-                      </span>
-                    )}
-                    {p.dimension === 'end' && (
-                      <span className="rounded bg-fuchsia-700/45 px-1 py-0 text-[9px] font-bold text-fuchsia-200">
-                        END
+                      <span className="rounded bg-violet-600/40 px-1 py-0 text-[9px] font-bold text-violet-200">
+                        VOID
                       </span>
                     )}
                     {p.sessionId === mySessionId && <span className="text-[10px] text-emerald-400">(you)</span>}

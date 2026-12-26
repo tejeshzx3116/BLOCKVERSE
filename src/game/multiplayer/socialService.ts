@@ -23,6 +23,7 @@ import {
   serverTimestamp,
   orderBy,
   limit,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -121,8 +122,17 @@ export function normalizeHttpBaseUrl(raw: string | undefined | null): string | n
   }
 }
 
+export function isMpServerConfiguredForCurrentPlatform(): boolean {
+  const envUrl = normalizeHttpBaseUrl(import.meta.env?.VITE_MP_SERVER_URL as string | undefined);
+  if (envUrl) return true;
+  if (getAuthEnvironmentDiagnostics().isCapacitorNative) {
+    return false;
+  }
+  return true;
+}
+
 export function getMpBaseUrl(): string {
-  const envUrl = normalizeHttpBaseUrl(import.meta.env.VITE_MP_SERVER_URL as string | undefined);
+  const envUrl = normalizeHttpBaseUrl(import.meta.env?.VITE_MP_SERVER_URL as string | undefined);
   if (envUrl) return envUrl;
   if (typeof window !== 'undefined' && window.location) {
     const winOrigin = normalizeHttpBaseUrl(window.location.origin);
@@ -360,6 +370,8 @@ function isCredentialManagerFallbackError(err: unknown): boolean {
     lower.includes('unsupported') ||
     lower.includes('credential manager') ||
     lower.includes('getcredentialunsupportedexception') ||
+    lower.includes('provider configuration') ||
+    lower.includes('getcredentialproviderconfigurationexception') ||
     lower.includes('no provider')
   );
 }
@@ -703,17 +715,19 @@ export async function validateUsernamePolicy(username: string): Promise<{ valid:
   if (!/^[a-zA-Z0-9_]+$/.test(trimmed)) {
     return { valid: false, reason: 'Use only letters, numbers, and underscores.' };
   }
-  try {
-    const res = await fetch(`${getMpBaseUrl()}/api/validate-username`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: trimmed }),
-    });
-    if (res.ok) {
-      return (await res.json()) as { valid: boolean; reason?: string };
+  if (isMpServerConfiguredForCurrentPlatform()) {
+    try {
+      const res = await fetch(`${getMpBaseUrl()}/api/validate-username`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: trimmed }),
+      });
+      if (res.ok) {
+        return (await res.json()) as { valid: boolean; reason?: string };
+      }
+    } catch {
+      // Fallback client policy if server unreachable temporarily
     }
-  } catch {
-    // Fallback client policy if server unreachable temporarily
   }
   const lower = trimmed.toLowerCase();
   const reserved = ['admin', 'moderator', 'blockverse', 'staff', 'official', 'support', 'system', 'owner'];
@@ -788,8 +802,8 @@ export async function claimUniqueUsername(user: User, rawUsername: string): Prom
 
       tx.set(privateRef, {
         uid: user.uid,
-        email: user.email || `${user.uid}@local.invalid`,
-        displayName: user.displayName || trimmed,
+        email: (user.email || `${user.uid}@local.invalid`).slice(0, 254),
+        displayName: (user.displayName || trimmed).slice(0, 120),
         updatedAt: serverTimestamp(),
       });
     });
@@ -846,17 +860,49 @@ export async function sendFriendRequest(
     throw new Error('This player is not accepting friend requests right now.');
   }
   const id = `fr_${pairIdFor(me.uid, target.uid)}`;
+  const reqRef = doc(db, 'friendRequests', id);
+  const payload = {
+    fromUid: me.uid,
+    fromUsername: me.username,
+    toUid: target.uid,
+    toUsername: target.username,
+    status: 'pending' as const,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await setDoc(doc(db, 'friendRequests', id), {
-      fromUid: me.uid,
-      fromUsername: me.username,
-      toUid: target.uid,
-      toUsername: target.username,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(reqRef, payload);
   } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    if (code === 'permission-denied') {
+      try {
+        const existing = await getDoc(reqRef);
+        if (existing.exists()) {
+          const data = existing.data();
+          if (data.status === 'pending') {
+            throw new Error('A friend request is already pending with this player.');
+          }
+          if (data.status === 'accepted') {
+            throw new Error('You are already friends with this player.');
+          }
+          if (data.status === 'rejected' && (data.fromUid === me.uid || data.toUid === me.uid)) {
+            await deleteDoc(reqRef);
+            await setDoc(reqRef, payload);
+            return;
+          }
+        }
+      } catch (innerErr) {
+        if (
+          innerErr instanceof Error &&
+          (innerErr.message.includes('already pending') || innerErr.message.includes('already friends'))
+        ) {
+          throw innerErr;
+        }
+      }
+    }
     handleFirestoreError(err, OperationType.CREATE, `friendRequests/${id}`);
   }
 }
@@ -895,23 +941,30 @@ export async function respondFriendRequest(
   accept: boolean
 ): Promise<void> {
   try {
-    await updateDoc(doc(db, 'friendRequests', req.id), {
-      status: accept ? 'accepted' : 'rejected',
-      updatedAt: serverTimestamp(),
-    });
     if (accept) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'friendRequests', req.id), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
       const pid = pairIdFor(req.fromUid, req.toUid);
       const sorted = [
         { uid: req.fromUid, username: req.fromUsername },
         { uid: req.toUid, username: req.toUsername },
       ].sort((a, b) => a.uid.localeCompare(b.uid));
-      await setDoc(doc(db, 'friendships', pid), {
+      batch.set(doc(db, 'friendships', pid), {
         memberUids: [sorted[0].uid, sorted[1].uid],
         uidA: sorted[0].uid,
         usernameA: sorted[0].username,
         uidB: sorted[1].uid,
         usernameB: sorted[1].username,
         createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'friendRequests', req.id), {
+        status: 'rejected',
+        updatedAt: serverTimestamp(),
       });
     }
   } catch (err) {

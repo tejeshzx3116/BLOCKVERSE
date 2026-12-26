@@ -181,7 +181,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ) : (
             <>
               <div className="rounded-lg border border-white/10 bg-white/5 px-3.5 py-2.5 text-xs text-slate-300">
-                Signed in as <span className="font-semibold text-white">{firebaseUser.email}</span>
+                Signed in as{' '}
+                <span className="font-semibold text-white">
+                  {firebaseUser.email || firebaseUser.displayName || 'Google Account'}
+                </span>
               </div>
 
               <form onSubmit={(e) => void handleClaimUsername(e)} className="space-y-3">

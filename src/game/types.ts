@@ -234,6 +234,8 @@ export interface EndProgressionState {
   portalFrames: Array<[string, EndPortalFrameMeta]>;
   endPortalActivated: boolean;
   activePortalKey?: string | null;
+  /** Exact Overworld 3x3 Void Portal ring center the player entered from (for exact return routing) */
+  entryPortalAnchor?: { x: number; y: number; z: number } | null;
   dragonDefeated: boolean;
   destroyedCrystals: number[];
   dragonEggCollected: boolean;

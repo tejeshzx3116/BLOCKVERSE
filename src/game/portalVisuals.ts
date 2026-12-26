@@ -37,6 +37,18 @@ interface PortalInstance {
   reveal: number;
   chargeBoost: number;
   disposables: Array<{ dispose: () => void }>;
+  voidGateway?: {
+    rings: Array<{ mesh: THREE.Object3D; spinX: number; spinY: number; spinZ: number; baseTiltX: number; baseTiltY: number }>;
+    ringMats: THREE.ShaderMaterial[];
+    shardGroup: THREE.Group;
+    pulseMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number }>;
+    arcLines: THREE.LineSegments;
+    arcPos: Float32Array;
+    arcMat: THREE.LineBasicMaterial;
+    arcSeeds: Float32Array;
+    portalR: number;
+    ringAngleAccum: number;
+  };
 }
 
 const MAX_DYNAMIC_LIGHTS = 2;
@@ -225,57 +237,66 @@ const VOID_CORE_FRAG = `
   }
 
   void main() {
-    vec2 p = vUv - 0.5;
-    float dist = length(p * vec2(1.15, 0.92));
-    float distEdge = max(abs(p.x) * 2.0, abs(p.y) * 2.0);
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+
     vec3 V = normalize(uCamPos - vWorldPos);
     vec2 viewTang = vec2(dot(V, uAxisU), dot(V, uAxisV));
-    float viewN = max(0.28, abs(dot(V, uAxisN)));
+    float viewN = max(0.32, abs(dot(V, uAxisN)));
 
-    // Subtle radial spatial lensing around the dark abyss center
-    vec2 lens = p * (1.0 - 0.14 * exp(-dist * 3.8));
-    float edgeJag = fbm(vec2(p.y * 5.8 + 2.0, p.x * 3.5 - uTime * 0.18)) * 0.14;
-    float openRadius = max(0.001, uReveal);
-    float mask = smoothstep(openRadius + 0.06, openRadius - 0.24, distEdge + edgeJag - 0.06);
+    // Subtle parallax offset gives real cavernous depth looking into the black hole
+    vec2 par = p - (viewTang / viewN) * 0.14 * (1.0 - smoothstep(0.0, 0.85, r));
+    float pr = length(par);
+    float ang = atan(par.y, par.x);
 
-    // 5-slice abyssal parallax tunnel with receding geometric rings & cold flowing tendrils
-    vec3 accum = vec3(0.012, 0.014, 0.032);
-    for (int i = 0; i < 5; i++) {
-      float depth = float(i + 1) * 0.26;
-      vec2 pv = lens - (viewTang / viewN) * depth * 0.34;
-      float r = length(pv * vec2(1.15, 0.9));
-      float ang = atan(pv.y, pv.x);
-      float drift = uTime * (0.22 + float(i) * 0.04);
+    // Gravitational bending near the event horizon rim
+    float horizon = 0.62 * max(0.2, uReveal);
+    float ringDist = r - horizon;
 
-      // Slow angular monolith ring silhouettes descending deeper
-      float ringWave = smoothstep(0.04, 0.0, abs(fract(r * 2.8 - uTime * 0.18 + float(i) * 0.23) - 0.5));
-      float flow = fbm(vec2(cos(ang + drift) * 2.2 + pv.x * 3.2, sin(ang - drift) * 2.2 + pv.y * 3.2));
-      float tendril = pow(max(0.0, flow), 2.1);
+    // Swirling cosmic matter pulled tightly around the pitch-black horizon
+    float speed = 0.65 + uCharge * 1.9;
+    float swirlA = fbm(vec2(ang * 3.0 + uTime * speed + 4.5 / (r + 0.35), r * 8.5 - uTime * (0.9 + uCharge * 1.6)));
+    float swirlB = fbm(vec2(ang * 5.0 - uTime * speed * 1.35 + 3.0 / (r + 0.4), r * 12.0 + uTime * 0.7));
+    float filaments = pow(clamp(swirlA * 0.62 + swirlB * 0.48, 0.0, 1.0), 1.85);
 
-      // Sparse suspended abyssal specks receding into depth
-      vec2 dustGrid = floor(pv * (9.0 + float(i) * 4.5) + vec2(float(i) * 3.7, -uTime * 0.08));
-      float speck = step(0.986, hash21(dustGrid));
+    // Crisp luminous photon ring hugging the black hole edge
+    float photonSharp = exp(-pow(ringDist * 14.5, 2.0));
+    float photonGlow = exp(-abs(ringDist) * 6.2) * smoothstep(-0.08, 0.06, ringDist);
+    float innerLens = exp(-pow((r - horizon * 0.94) * 19.0, 2.0)) * 0.85;
 
-      vec3 deepVoid = vec3(0.025, 0.028, 0.085);
-      vec3 indigoMist = vec3(0.18, 0.22, 0.52);
-      vec3 coldCyan = vec3(0.22, 0.66, 0.92);
+    // Distinct Domain palette: pitch-black core -> incandescent white rim -> cyan/electric-blue/purple
+    vec3 cBlack = vec3(0.004, 0.004, 0.015);
+    vec3 cPurple = vec3(0.427, 0.157, 0.851);
+    vec3 cBlue = vec3(0.18, 0.545, 1.0);
+    vec3 cCyan = vec3(0.247, 0.949, 1.0);
+    vec3 cWhite = vec3(0.94, 0.975, 1.0);
 
-      vec3 layerCol = mix(deepVoid, indigoMist, tendril * 0.95);
-      layerCol += coldCyan * ringWave * (0.18 - float(i) * 0.022);
-      layerCol += mix(indigoMist, coldCyan, 0.5) * speck * 0.85;
-      accum += layerCol * (0.34 - float(i) * 0.042);
-    }
+    vec3 diskCol = mix(cPurple, cBlue, smoothstep(0.25, 0.72, filaments));
+    diskCol = mix(diskCol, cCyan, smoothstep(0.62, 0.95, filaments));
 
-    // Bottomless dark eye pulling light inward at the very center
-    float coreAbyss = smoothstep(0.02, 0.36, dist);
-    accum *= (0.16 + 0.84 * coreAbyss);
+    // Absolute pitch-black center disk (never washed out)
+    float blackMask = smoothstep(horizon - 0.04, horizon + 0.035, r);
+    // Faint deepest interior starlight bend right inside the lip
+    float innerDepth = smoothstep(horizon * 0.52, horizon * 0.98, pr) * (1.0 - blackMask);
+    vec3 col = cBlack + mix(cPurple, cBlue, 0.4) * innerDepth * filaments * 0.22;
 
-    // Subtle spatial cyan-indigo halo tracing the outer rift fracture
-    float rim = smoothstep(0.62, 0.92, distEdge + edgeJag);
-    accum += vec3(0.28, 0.38, 0.78) * rim * (0.35 + uCharge * 0.45);
-    accum *= (0.35 + 0.95 * mask) * (1.0 + uCharge * 0.35);
+    // Accretion swirl outside the event horizon
+    float outerFade = smoothstep(1.0, 0.72, r);
+    col = mix(col, diskCol * (1.15 + uCharge * 0.85) * filaments * 1.45, blackMask * outerFade);
 
-    gl_FragColor = vec4(accum, 1.0);
+    // Incandescent gravitational lensing rim
+    vec3 rimCol = mix(cBlue, cCyan, 0.65);
+    rimCol = mix(rimCol, cWhite, clamp(photonSharp * (0.85 + uCharge * 0.35), 0.0, 1.0));
+    col += rimCol * (photonSharp * (1.45 + uCharge * 0.85) + photonGlow * (0.75 + uCharge * 0.55) + innerLens * 0.6);
+
+    float alpha = clamp(
+      (1.0 - smoothstep(0.90, 1.0, r)) * (0.98 * (1.0 - blackMask) + max(0.75, photonGlow + filaments) * blackMask),
+      0.0,
+      1.0
+    ) * clamp(uReveal * 1.35, 0.0, 1.0);
+
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -302,18 +323,45 @@ const VOID_VEIL_FRAG = `
   }
 
   void main() {
-    vec2 p = vUv - 0.5;
-    float dist = length(p * vec2(1.15, 0.9));
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 1.0) discard;
     float ang = atan(p.y, p.x);
-    float edge = max(abs(p.x) * 2.0, abs(p.y) * 2.0);
-    float jag = noise(vec2(p.y * 6.5, p.x * 4.5 + uTime * 0.3)) * 0.16;
-    float fade = smoothstep(1.02, 0.58, edge + jag) * uReveal;
 
-    float swirl = noise(vec2(ang * 2.0 + uTime * 0.45, dist * 7.0 - uTime * 0.55));
-    float strand = pow(clamp(swirl, 0.0, 1.0), 2.3);
-    vec3 col = mix(vec3(0.22, 0.26, 0.62), vec3(0.24, 0.72, 0.96), smoothstep(0.35, 0.9, swirl));
-    float alpha = strand * fade * (0.42 + uCharge * 0.26) * smoothstep(0.04, 0.32, dist);
-    gl_FragColor = vec4(col * (1.0 + uCharge * 0.3), alpha);
+    // Keep the absolute black-hole center clean and unobstructed
+    float innerMask = smoothstep(0.42, 0.60, r);
+    float outerMask = smoothstep(1.0, 0.64, r);
+    float spin = 0.7 + uCharge * 2.2;
+    float swirl = noise(vec2(ang * 4.0 + uTime * spin, r * 9.0 - uTime * (1.1 + uCharge * 2.0)));
+    float band = pow(clamp(swirl, 0.0, 1.0), 1.9);
+    float lensWave = 0.5 + 0.5 * sin(r * 22.0 - uTime * (2.6 + uCharge * 4.0) + ang * 2.0);
+    vec3 cA = vec3(0.427, 0.157, 0.851);
+    vec3 cB = vec3(0.247, 0.949, 1.0);
+    vec3 col = mix(cA, cB, clamp(band * 0.85 + lensWave * 0.35, 0.0, 1.0));
+    float alpha = innerMask * outerMask * (band * 0.7 + lensWave * 0.22) * (0.45 + uCharge * 0.45) * uReveal;
+    gl_FragColor = vec4(col * (1.2 + uCharge * 0.6), alpha);
+  }
+`;
+
+const VOID_RING_ENERGY_FRAG = `
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uCharge;
+  uniform float uReveal;
+  uniform float uSpeed;
+  uniform vec3 uColA;
+  uniform vec3 uColB;
+
+  void main() {
+    float flow = sin(vUv.x * 37.6991 - uTime * uSpeed * (1.0 + uCharge * 2.4)) * 0.5 + 0.5;
+    float fine = sin(vUv.x * 113.097 + uTime * uSpeed * 1.9) * 0.5 + 0.5;
+    float pulse = pow(flow * 0.68 + fine * 0.32, 1.5);
+    float streak = smoothstep(0.68, 0.98, sin(vUv.x * 18.8495 - uTime * uSpeed * 1.65) * 0.5 + 0.5);
+    vec3 col = mix(uColA, uColB, pulse);
+    col = mix(col, vec3(0.94, 0.98, 1.0), streak * (0.52 + uCharge * 0.35));
+    float rim = 0.72 + 0.28 * sin(vUv.y * 6.28318);
+    float alpha = clamp((0.58 + pulse * 0.42) * rim * uReveal, 0.0, 1.0);
+    gl_FragColor = vec4(col * (1.1 + streak * 0.9 + uCharge * 0.65), alpha);
   }
 `;
 
@@ -332,6 +380,29 @@ const CORONA_FRAG = `
     float pulse = 0.78 + 0.22 * sin(uTime * 2.4 + atan(p.y, p.x) * 3.0);
     vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.66, 0.98, d));
     float alpha = ring * pulse * uReveal * (0.55 + uCharge * 0.3);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const VOID_HALO_FRAG = `
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uReveal;
+  uniform float uCharge;
+  uniform vec3 uColorInner;
+  uniform vec3 uColorOuter;
+
+  void main() {
+    vec2 p = (vUv - 0.5) * 2.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+    float ang = atan(p.y, p.x);
+    float ring = smoothstep(0.32, 0.48, r) * smoothstep(1.0, 0.54, r);
+    float warp = 0.76 + 0.24 * sin(ang * 6.0 - uTime * (1.8 + uCharge * 3.2) + r * 9.0);
+    float wave = exp(-pow((r - (0.44 + 0.14 * sin(uTime * 1.9))) * 9.0, 2.0));
+    vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.38, 0.92, r));
+    col += vec3(0.92, 0.97, 1.0) * wave * (0.38 + uCharge * 0.45);
+    float alpha = ring * warp * (0.46 + uCharge * 0.34) * uReveal;
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -432,7 +503,12 @@ export class PortalVisualSystem {
     const axisV = new THREE.Vector3(0, 1, 0);
     const axisN = spec.axis === 'x' ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
 
-    // ---- 1. Layered Ancient Stone Arch Frame (thick dual-sided stonework) ----
+    // ---- VOID-ONLY: Gigantic Circular 3D Black-Hole Gateway ----
+    if (isVoid) {
+      return this.buildVoidBlackHoleGateway(spec, signature, root, centerWorld, axisU, axisV, axisN, innerW, innerH, disposables);
+    }
+
+    // ---- 1. Layered Ancient Stone Arch Frame (Inferno only — untouched) ----
     const stoneOuterMat = new THREE.MeshStandardMaterial({
       color: isVoid ? '#0d1022' : '#1d161b',
       roughness: isVoid ? 0.62 : 0.78,
@@ -717,6 +793,326 @@ export class PortalVisualSystem {
     };
   }
 
+  private buildVoidBlackHoleGateway(
+    spec: ActivePortalSpec,
+    signature: string,
+    root: THREE.Group,
+    centerWorld: THREE.Vector3,
+    axisU: THREE.Vector3,
+    axisV: THREE.Vector3,
+    axisN: THREE.Vector3,
+    innerW: number,
+    innerH: number,
+    disposables: Array<{ dispose: () => void }>
+  ): PortalInstance {
+    // Generous circular gateway framing the walkable Void portal anchor
+    const portalR = Math.max(1.48, Math.max(innerW, innerH) * 0.52);
+    const reveal0 = spec.newlyIgnited ? 0.04 : 1.0;
+
+    // Central pitch-black event horizon disk + recessed lensing accretion skirt
+    const coreGeo = new THREE.PlaneGeometry(portalR * 2.15, portalR * 2.15, 1, 1);
+    const veilGeo = new THREE.PlaneGeometry(portalR * 2.65, portalR * 2.65, 1, 1);
+    const coronaGeo = new THREE.PlaneGeometry(portalR * 3.85, portalR * 3.85, 1, 1);
+    disposables.push(coreGeo, veilGeo, coronaGeo);
+
+    const coreMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uReveal: { value: reveal0 },
+        uCharge: { value: 0 },
+        uCamPos: { value: new THREE.Vector3() },
+        uAxisU: { value: axisU },
+        uAxisV: { value: axisV },
+        uAxisN: { value: axisN },
+      },
+      vertexShader: PORTAL_CORE_VERT,
+      fragmentShader: VOID_CORE_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    coreMesh.renderOrder = 2;
+    root.add(coreMesh);
+
+    const veilMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uReveal: { value: reveal0 },
+        uCharge: { value: 0 },
+      },
+      vertexShader: PORTAL_CORE_VERT,
+      fragmentShader: VOID_VEIL_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const veilFront = new THREE.Mesh(veilGeo, veilMat);
+    veilFront.position.z = 0.22;
+    veilFront.renderOrder = 4;
+    const veilBack = new THREE.Mesh(veilGeo, veilMat);
+    veilBack.position.z = -0.22;
+    veilBack.renderOrder = 4;
+    root.add(veilFront, veilBack);
+
+    const coronaMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uReveal: { value: reveal0 },
+        uCharge: { value: 0 },
+        uColorInner: { value: new THREE.Color('#3ff2ff') },
+        uColorOuter: { value: new THREE.Color('#6d28d9') },
+      },
+      vertexShader: PORTAL_CORE_VERT,
+      fragmentShader: VOID_HALO_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const haloFront = new THREE.Mesh(coronaGeo, coronaMat);
+    haloFront.position.z = 0.08;
+    haloFront.renderOrder = 3;
+    const haloBack = new THREE.Mesh(coronaGeo, coronaMat);
+    haloBack.position.z = -0.08;
+    haloBack.renderOrder = 3;
+    root.add(haloFront, haloBack);
+    disposables.push(coreMat, veilMat, coronaMat);
+
+    // Metallic obsidian trim material shared across structural ring brackets & outer shards
+    const seamMat = new THREE.MeshStandardMaterial({
+      color: '#1b2042',
+      emissive: '#38bdf8',
+      emissiveIntensity: 1.0,
+      roughness: 0.28,
+      metalness: 0.72,
+    });
+    const metalBodyMat = new THREE.MeshStandardMaterial({
+      color: '#0c1024',
+      emissive: '#1e1b4b',
+      emissiveIntensity: 0.45,
+      roughness: 0.34,
+      metalness: 0.82,
+    });
+    disposables.push(seamMat, metalBodyMat);
+
+    // 4 Concentric Thick 3D Counter-Rotating Energy Rings
+    const rings: Array<{
+      mesh: THREE.Object3D;
+      spinX: number;
+      spinY: number;
+      spinZ: number;
+      baseTiltX: number;
+      baseTiltY: number;
+    }> = [];
+    const ringMats: THREE.ShaderMaterial[] = [];
+
+    const makeEnergyRingMat = (colA: string, colB: string, speed: number) => {
+      const m = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uCharge: { value: 0 },
+          uReveal: { value: reveal0 },
+          uSpeed: { value: speed },
+          uColA: { value: new THREE.Color(colA) },
+          uColB: { value: new THREE.Color(colB) },
+        },
+        vertexShader: PORTAL_CORE_VERT,
+        fragmentShader: VOID_RING_ENERGY_FRAG,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      ringMats.push(m);
+      disposables.push(m);
+      return m;
+    };
+
+    const segs = this.quality.isSoftwareGl || this.quality.graphics === 'low' ? 40 : 64;
+
+    // Ring 1: Inner incandescent cyan/white photon torus tightly framing the black hole
+    const r1Geo = new THREE.TorusGeometry(portalR * 0.78, 0.055, 10, segs);
+    const r1Mat = makeEnergyRingMat('#2e8bff', '#3ff2ff', 3.4);
+    const r1 = new THREE.Mesh(r1Geo, r1Mat);
+    r1.renderOrder = 5;
+    root.add(r1);
+    disposables.push(r1Geo);
+    rings.push({ mesh: r1, spinX: 0, spinY: 0, spinZ: 1.15, baseTiltX: 0, baseTiltY: 0 });
+
+    // Ring 2: Heavy sculpted obsidian structural conduit with glowing cyan clamp brackets
+    const r2Group = new THREE.Group();
+    const r2Geo = new THREE.TorusGeometry(portalR * 1.02, 0.115, 10, segs);
+    const r2Mesh = new THREE.Mesh(r2Geo, metalBodyMat);
+    r2Group.add(r2Mesh);
+    const r2SeamGeo = new THREE.TorusGeometry(portalR * 1.02, 0.042, 6, segs);
+    const r2Seam = new THREE.Mesh(r2SeamGeo, seamMat);
+    r2Seam.position.z = 0.09;
+    const r2SeamB = new THREE.Mesh(r2SeamGeo, seamMat);
+    r2SeamB.position.z = -0.09;
+    r2Group.add(r2Seam, r2SeamB);
+    const bracketCount = 12;
+    for (let i = 0; i < bracketCount; i++) {
+      const a = (i / bracketCount) * Math.PI * 2;
+      const b = new THREE.Mesh(this.sharedUnitBox, i % 3 === 0 ? seamMat : metalBodyMat);
+      b.scale.set(0.18, 0.24, 0.34);
+      b.position.set(Math.cos(a) * portalR * 1.02, Math.sin(a) * portalR * 1.02, 0);
+      b.rotation.z = a;
+      r2Group.add(b);
+    }
+    root.add(r2Group);
+    disposables.push(r2Geo, r2SeamGeo);
+    rings.push({ mesh: r2Group, spinX: 0, spinY: 0, spinZ: -0.58, baseTiltX: 0.03, baseTiltY: 0.02 });
+
+    // Ring 3: Royal purple & electric-blue counter-rotating plasma band with slight 3D tilt
+    const r3Geo = new THREE.TorusGeometry(portalR * 1.24, 0.072, 10, segs);
+    const r3Mat = makeEnergyRingMat('#6d28d9', '#2e8bff', -2.6);
+    const r3 = new THREE.Mesh(r3Geo, r3Mat);
+    r3.renderOrder = 5;
+    root.add(r3);
+    disposables.push(r3Geo);
+    rings.push({ mesh: r3, spinX: 0, spinY: 0, spinZ: 0.86, baseTiltX: -0.14, baseTiltY: 0.12 });
+
+    // Ring 4: Gigantic outer halo ring with cyan/white surging segments
+    const r4Geo = new THREE.TorusGeometry(portalR * 1.48, 0.048, 8, segs);
+    const r4Mat = makeEnergyRingMat('#3ff2ff', '#a855f7', 1.85);
+    const r4 = new THREE.Mesh(r4Geo, r4Mat);
+    r4.renderOrder = 5;
+    root.add(r4);
+    disposables.push(r4Geo);
+    rings.push({ mesh: r4, spinX: 0, spinY: 0, spinZ: -0.36, baseTiltX: 0.16, baseTiltY: -0.1 });
+
+    // Irregular Outer Supernatural Floating Shards
+    const shardGroup = new THREE.Group();
+    const shardCount = this.quality.isSoftwareGl || this.quality.graphics === 'low' ? 8 : 14;
+    for (let i = 0; i < shardCount; i++) {
+      const ang = (i / shardCount) * Math.PI * 2 + (i % 2) * 0.12;
+      const dist = portalR * (1.36 + (i % 3) * 0.16);
+      const shard = new THREE.Mesh(this.sharedShardGeo, i % 3 === 0 ? seamMat : metalBodyMat);
+      const sc = 0.72 + (i % 4) * 0.24;
+      shard.scale.set(0.7 * sc, 1.35 * sc, 0.75 * sc);
+      shard.position.set(
+        Math.cos(ang) * dist,
+        Math.sin(ang) * dist,
+        ((i % 3) - 1) * 0.34
+      );
+      shard.rotation.z = ang - Math.PI * 0.5 + ((i % 2 === 0 ? 1 : -1) * 0.22);
+      shardGroup.add(shard);
+    }
+    root.add(shardGroup);
+
+    // Expanding Circular Energy Pulses (2 staggered additive rings)
+    const pulseMeshes: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number }> = [];
+    const pulseGeo = new THREE.RingGeometry(0.92, 1.0, 48);
+    disposables.push(pulseGeo);
+    for (let i = 0; i < 2; i++) {
+      const pMat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? '#3ff2ff' : '#8b5cf6',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const pm = new THREE.Mesh(pulseGeo, pMat);
+      pm.renderOrder = 6;
+      root.add(pm);
+      disposables.push(pMat);
+      pulseMeshes.push({ mesh: pm, mat: pMat, phase: i * 0.5 });
+    }
+
+    // Dynamic Electric Arcs connecting concentric rings (zero per-frame allocations)
+    const arcCount = this.quality.isSoftwareGl || this.quality.graphics === 'low' ? 4 : 6;
+    const arcSegsPerArc = 5;
+    const totalVerts = arcCount * arcSegsPerArc * 2;
+    const arcPos = new Float32Array(totalVerts * 3);
+    const arcGeo = new THREE.BufferGeometry();
+    arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPos, 3));
+    const arcMat = new THREE.LineBasicMaterial({
+      color: '#a5f3fc',
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const arcLines = new THREE.LineSegments(arcGeo, arcMat);
+    arcLines.frustumCulled = false;
+    arcLines.renderOrder = 7;
+    root.add(arcLines);
+    disposables.push(arcGeo, arcMat);
+    const arcSeeds = new Float32Array(arcCount);
+    for (let i = 0; i < arcCount; i++) arcSeeds[i] = (i / arcCount) * Math.PI * 2;
+
+    // Adaptive Instanced Particles spiraling inward into the black hole
+    const particleCount = this.getTargetParticleCount();
+    const pMat = new THREE.MeshBasicMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const particles = new THREE.InstancedMesh(this.sharedParticleGeo, pMat, particleCount);
+    particles.frustumCulled = false;
+    particles.renderOrder = 6;
+    const particleSeeds = new Float32Array(particleCount * 6);
+    for (let i = 0; i < particleCount; i++) {
+      const base = i * 6;
+      particleSeeds[base] = Math.random(); // cycle phase
+      particleSeeds[base + 1] = Math.random() * Math.PI * 2; // start angle
+      particleSeeds[base + 2] = portalR * (1.25 + Math.random() * 0.65); // outer radius
+      particleSeeds[base + 3] = 0.32 + Math.random() * 0.42; // speed
+      particleSeeds[base + 4] = 0.6 + Math.random() * 0.9; // scale
+      particleSeeds[base + 5] = i % 2 === 0 ? 1 : -1; // front/back side
+      _tmpColor.set(
+        i % 4 === 0
+          ? '#f0f8ff'
+          : i % 4 === 1
+            ? '#3ff2ff'
+            : i % 4 === 2
+              ? '#2e8bff'
+              : '#8b5cf6'
+      );
+      particles.setColorAt(i, _tmpColor);
+    }
+    if (particles.instanceColor) particles.instanceColor.needsUpdate = true;
+    root.add(particles);
+    disposables.push(pMat, particles);
+
+    return {
+      spec,
+      signature,
+      root,
+      coreMat,
+      veilMat,
+      coronaMat,
+      seamMat,
+      particles,
+      particleSeeds,
+      particleCount,
+      centerWorld,
+      reveal: reveal0,
+      chargeBoost: 0,
+      disposables,
+      voidGateway: {
+        rings,
+        ringMats,
+        shardGroup,
+        pulseMeshes,
+        arcLines,
+        arcPos,
+        arcMat,
+        arcSeeds,
+        portalR,
+        ringAngleAccum: 0,
+      },
+    };
+  }
+
   public update(
     dt: number,
     cameraPos: THREE.Vector3,
@@ -749,9 +1145,82 @@ export class PortalVisualSystem {
 
       const isVoid = inst.spec.kind === 'void';
       const seamPulse = isVoid
-        ? 0.65 + 0.35 * Math.sin(this.elapsed * 1.9)
+        ? 0.92 + 0.42 * Math.sin(this.elapsed * 2.8)
         : 0.92 + 0.35 * Math.sin(this.elapsed * 3.8 + Math.cos(this.elapsed * 7.1) * 0.4);
-      inst.seamMat.emissiveIntensity = (seamPulse + inst.chargeBoost * 0.75) * inst.reveal;
+      inst.seamMat.emissiveIntensity = (seamPulse + inst.chargeBoost * 1.15) * inst.reveal;
+
+      // Void-only circular 3D black-hole gateway animation
+      if (inst.voidGateway) {
+        const vg = inst.voidGateway;
+        const speedMult = 1 + inst.chargeBoost * 3.2;
+        vg.ringAngleAccum += dt * speedMult;
+        for (let i = 0; i < vg.rings.length; i++) {
+          const r = vg.rings[i];
+          r.mesh.rotation.x = r.baseTiltX + Math.sin(this.elapsed * 0.65 + i * 1.7) * 0.045 * (1 - inst.chargeBoost * 0.8);
+          r.mesh.rotation.y = r.baseTiltY + Math.cos(this.elapsed * 0.55 + i * 1.3) * 0.045 * (1 - inst.chargeBoost * 0.8);
+          r.mesh.rotation.z = vg.ringAngleAccum * r.spinZ;
+        }
+        for (let i = 0; i < vg.ringMats.length; i++) {
+          const rm = vg.ringMats[i];
+          rm.uniforms.uTime.value = this.elapsed;
+          rm.uniforms.uCharge.value = inst.chargeBoost;
+          rm.uniforms.uReveal.value = inst.reveal;
+        }
+        vg.shardGroup.rotation.z = -vg.ringAngleAccum * 0.22;
+        vg.shardGroup.rotation.x = Math.sin(this.elapsed * 0.5) * 0.05;
+
+        for (let i = 0; i < vg.pulseMeshes.length; i++) {
+          const pm = vg.pulseMeshes[i];
+          const cyc = (this.elapsed * (0.42 + inst.chargeBoost * 0.55) + pm.phase) % 1;
+          const sc = vg.portalR * (0.76 + cyc * 1.15) * inst.reveal;
+          pm.mesh.scale.setScalar(sc);
+          pm.mesh.position.z = (i === 0 ? 0.16 : -0.16);
+          pm.mat.opacity = Math.sin(cyc * Math.PI) * (0.38 + inst.chargeBoost * 0.36) * inst.reveal;
+        }
+
+        // Rebuild electric arcs in-place (zero allocations)
+        const distSqArc = inst.centerWorld.distanceToSquared(cameraPos);
+        if (distSqArc < 48 * 48) {
+          vg.arcLines.visible = true;
+          const posArr = vg.arcPos;
+          const arcCount = vg.arcSeeds.length;
+          const segsPerArc = 5;
+          let ptr = 0;
+          const flickerTick = Math.floor(this.elapsed * (12 + inst.chargeBoost * 14));
+          for (let a = 0; a < arcCount; a++) {
+            const baseAng = vg.arcSeeds[a] + vg.ringAngleAccum * (a % 2 === 0 ? 0.48 : -0.34);
+            const rInner = vg.portalR * 0.78;
+            const rOuter = vg.portalR * (1.28 + (a % 2) * 0.18);
+            const hHash = Math.sin(flickerTick * 12.9898 + a * 78.233) * 43758.5453;
+            const jitterAmp = (0.09 + inst.chargeBoost * 0.12) * vg.portalR;
+            let prevX = Math.cos(baseAng) * rInner;
+            let prevY = Math.sin(baseAng) * rInner;
+            let prevZ = ((a % 2 === 0 ? 1 : -1) * 0.12);
+            for (let s = 1; s <= segsPerArc; s++) {
+              const t = s / segsPerArc;
+              const rad = rInner + (rOuter - rInner) * t;
+              const jit = s === segsPerArc ? 0 : Math.sin(hHash + s * 4.71 + a * 2.13) * jitterAmp;
+              const curAng = baseAng + jit * 0.32;
+              const curX = Math.cos(curAng) * rad;
+              const curY = Math.sin(curAng) * rad;
+              const curZ = Math.cos(hHash + s * 3.17) * 0.22 * (1 - Math.abs(t - 0.5) * 1.4);
+              posArr[ptr++] = prevX;
+              posArr[ptr++] = prevY;
+              posArr[ptr++] = prevZ;
+              posArr[ptr++] = curX;
+              posArr[ptr++] = curY;
+              posArr[ptr++] = curZ;
+              prevX = curX;
+              prevY = curY;
+              prevZ = curZ;
+            }
+          }
+          vg.arcLines.geometry.attributes.position.needsUpdate = true;
+          vg.arcMat.opacity = (0.48 + 0.36 * Math.sin(this.elapsed * 17.0) + inst.chargeBoost * 0.25) * inst.reveal;
+        } else {
+          vg.arcLines.visible = false;
+        }
+      }
 
       const innerW = Math.max(2, inst.spec.maxU - inst.spec.minU + 1);
       const innerH = Math.max(3, inst.spec.maxY - inst.spec.minY + 1);
@@ -771,14 +1240,13 @@ export class PortalVisualSystem {
           const sideSign = inst.particleSeeds[base + 5];
 
           if (isVoid) {
-            // Void motes drift slowly inward from outside the arch toward the dark core
-            const cycle = (this.elapsed * spd * 0.45 + phase) % 1;
+            // Cosmic particles spiral inward directly into the circular black-hole center
+            const cycle = (this.elapsed * spd * (0.46 + inst.chargeBoost * 0.95) + phase) % 1;
             const pull = 1 - cycle;
-            const px = xSeed * (0.18 + pull * 1.35);
-            const py = ySeed * (0.18 + pull * 1.15) + Math.sin(this.elapsed * 1.6 + phase * 6.28) * 0.14;
-            const pz = sideSign * (0.18 + pull * 1.45);
-            _tmpPos.set(px, py, pz);
-            _tmpScale.setScalar(sc * Math.sin(cycle * Math.PI) * 1.15);
+            const swirlAng = xSeed + cycle * (3.2 + inst.chargeBoost * 2.5) * sideSign;
+            const rad = ySeed * (0.14 + pull * pull * 0.96);
+            _tmpPos.set(Math.cos(swirlAng) * rad, Math.sin(swirlAng) * rad, sideSign * (0.12 + pull * 1.1));
+            _tmpScale.setScalar(sc * Math.sin(cycle * Math.PI) * (1.05 + inst.chargeBoost * 0.35));
           } else {
             // Inferno embers spiral upward and billow outward gently
             const cycle = (this.elapsed * spd * 0.52 + phase) % 1;
@@ -815,12 +1283,12 @@ export class PortalVisualSystem {
       const { inst } = entry;
       const isVoid = inst.spec.kind === 'void';
       light.position.copy(inst.centerWorld);
-      light.color.set(isVoid ? '#6366f1' : '#fb923c');
+      light.color.set(isVoid ? '#4f7cff' : '#fb923c');
       const flicker = isVoid
-        ? 0.88 + 0.12 * Math.sin(this.elapsed * 2.1)
+        ? 0.9 + 0.1 * Math.sin(this.elapsed * 2.8)
         : 0.84 + 0.16 * Math.sin(this.elapsed * 5.4 + Math.cos(this.elapsed * 11.2) * 0.5);
-      light.intensity = (isVoid ? 3.1 : 3.8) * flicker * inst.reveal * (1 + inst.chargeBoost * 0.35);
-      light.distance = isVoid ? 10.5 : 12.0;
+      light.intensity = (isVoid ? 3.8 : 3.8) * flicker * inst.reveal * (1 + inst.chargeBoost * 0.55);
+      light.distance = isVoid ? 12.5 : 12.0;
     }
   }
 

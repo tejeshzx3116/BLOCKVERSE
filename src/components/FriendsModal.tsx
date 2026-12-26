@@ -109,7 +109,11 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
 
   useEffect(() => {
     if (!dmTarget || !profile) return;
-    void loadDirectMessages(profile.uid, dmTarget.friendUid).then(setDmMessages);
+    void loadDirectMessages(profile.uid, dmTarget.friendUid)
+      .then(setDmMessages)
+      .catch((err) => {
+        setStatusMsg(err instanceof Error ? err.message : 'Could not load messages.');
+      });
   }, [dmTarget, profile]);
 
   if (!open) return null;

@@ -3,7 +3,11 @@ import {
   PlayerAnimState,
   PlayerAppearancePayload,
 } from '../character/cosmeticCatalog';
-import { getFreshIdToken, getMpBaseUrl } from './socialService';
+import {
+  getFreshIdToken,
+  getMpBaseUrl,
+  isMpServerConfiguredForCurrentPlatform,
+} from './socialService';
 import type { TeamSnapshotData } from './teamService';
 import type { DimensionId, PortalLinkRecord } from '../types';
 
@@ -197,6 +201,11 @@ export class MultiplayerClient {
     | null = null;
 
   constructor(customEndpoint?: string) {
+    if (!customEndpoint && !isMpServerConfiguredForCurrentPlatform()) {
+      this.endpoint = '';
+      this.client = null;
+      return;
+    }
     this.endpoint = customEndpoint ? resolveSafeWsEndpoint(customEndpoint) : getWsEndpoint();
     try {
       this.client = new Client(this.endpoint);
@@ -220,7 +229,11 @@ export class MultiplayerClient {
 
   private requireClient(): Client {
     if (!this.client) {
-      throw new Error('Multiplayer server URL is unavailable in this environment.');
+      throw new Error(
+        !isMpServerConfiguredForCurrentPlatform()
+          ? 'Multiplayer server URL (VITE_MP_SERVER_URL) is not configured in this APK build.'
+          : 'Multiplayer server URL is unavailable in this environment.'
+      );
     }
     return this.client;
   }
@@ -240,6 +253,10 @@ export class MultiplayerClient {
   ): Promise<void> {
     this.onPresenceUpdate = onPresence;
     this.onWorldInvitePing = onInvite || null;
+
+    if (!this.client) {
+      return;
+    }
 
     if (this.presenceConnectPromise) {
       return this.presenceConnectPromise;

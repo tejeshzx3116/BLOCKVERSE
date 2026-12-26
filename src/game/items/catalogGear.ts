@@ -627,7 +627,7 @@ export function buildGearItems(): Record<string, ItemDefinition> {
     name: 'Eye of Ender',
     category: 'special',
     rarity: 'epic',
-    description: 'Throw to locate the nearest Stronghold End Portal, or place into empty End Portal Frames.',
+    description: 'Throw to locate the nearest Stronghold Void Portal, or place into empty Void Portal Frames.',
     isBlock: false,
     maxStack: 16,
     specialAction: 'eye_of_ender',

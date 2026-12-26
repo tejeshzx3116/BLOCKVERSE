@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BlockType, EndFrameFacing, EndPortalFrameMeta } from './types';
 import { END_BASE_Y, EndPillarSpec, getEndPillars } from './endGen';
 import { computeEyeOfEnderDirection } from './endPortal';
+import { VoidCrystalQuality, VoidEyeCrystalSystem } from './voidEyeCrystal';
 
 /**
  * Structured Ender Guardian AI & Combat State Machine.
@@ -851,19 +852,6 @@ function createGuardianRig(tex: GuardianPBRTextureSet): {
   };
 }
 
-interface EnergySphereEntity {
-  spec: EndPillarSpec;
-  group: THREE.Group;
-  shell: THREE.Mesh;
-  core: THREE.Mesh;
-  haloRing: THREE.Mesh;
-  basePos: THREE.Vector3;
-  hp: number;
-  alive: boolean;
-  hitFlash: number;
-  streamBeam: THREE.Mesh;
-}
-
 interface CosmicBolt {
   mesh: THREE.Mesh;
   pos: THREE.Vector3;
@@ -876,13 +864,10 @@ export class EndBossManager {
   private readonly callbacks: EndBossCallbacks;
   private readonly textures: GuardianPBRTextureSet;
   private readonly rig: ReturnType<typeof createGuardianRig>;
-  private readonly spheres: EnergySphereEntity[] = [];
-  private readonly sphereDisposables: Array<{ dispose: () => void }> = [];
+  private readonly eyeCrystals: VoidEyeCrystalSystem;
   private readonly bolts: CosmicBolt[] = [];
   private readonly boltGeo: THREE.SphereGeometry;
   private readonly boltMat: THREE.MeshBasicMaterial;
-  private readonly streamGeo: THREE.CylinderGeometry;
-  private readonly streamMat: THREE.MeshBasicMaterial;
 
   public hp = GUARDIAN_MAX_HP;
   public readonly maxHp = GUARDIAN_MAX_HP;
@@ -928,7 +913,8 @@ export class EndBossManager {
     destroyedSpheres: number[],
     alreadyDefeated: boolean,
     callbacks: EndBossCallbacks = {},
-    textureResolution = 256
+    textureResolution = 256,
+    crystalQuality: VoidCrystalQuality = 'high'
   ) {
     this.scene = scene;
     this.callbacks = callbacks;
@@ -942,102 +928,35 @@ export class EndBossManager {
     this.rig.root.visible = !alreadyDefeated;
     this.scene.add(this.rig.root);
 
-    this.streamGeo = new THREE.CylinderGeometry(0.18, 0.34, 1, 6, 1, true);
-    this.streamMat = new THREE.MeshBasicMaterial({
-      color: 0xc084fc,
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
     this.boltGeo = new THREE.SphereGeometry(0.75, 10, 8);
     this.boltMat = new THREE.MeshBasicMaterial({
       color: 0xe879f9,
     });
 
-    this.buildEnergySpheres(new Set(destroyedSpheres));
-  }
-
-  private buildEnergySpheres(destroyedSet: Set<number>) {
-    const shellGeo = new THREE.IcosahedronGeometry(1.55, 1);
-    const coreGeo = new THREE.SphereGeometry(0.95, 12, 10);
-    const haloGeo = new THREE.TorusGeometry(2.15, 0.08, 6, 24);
-    const shellMat = new THREE.MeshStandardMaterial({
-      color: 0x0b0816,
-      map: this.textures.sphereShellMap,
-      emissive: new THREE.Color(0x9333ea),
-      emissiveMap: this.textures.sphereEmissiveMap,
-      emissiveIntensity: 1.45,
-      roughness: 0.36,
-      metalness: 0.72,
-    });
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0xf0abfc,
-      transparent: true,
-      opacity: 0.94,
-    });
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xa855f7,
-      transparent: true,
-      opacity: 0.62,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.sphereDisposables.push(shellGeo, coreGeo, haloGeo, shellMat, coreMat, haloMat);
-
-    for (const spec of getEndPillars()) {
-      const alive = !this.defeated && !destroyedSet.has(spec.index);
-      const group = new THREE.Group();
-      const basePos = new THREE.Vector3(spec.x + 0.5, spec.topY + 3.4, spec.z + 0.5);
-      group.position.copy(basePos);
-      group.visible = alive;
-
-      const shell = new THREE.Mesh(shellGeo, shellMat.clone());
-      this.sphereDisposables.push(shell.material as THREE.Material);
-      group.add(shell);
-
-      const core = new THREE.Mesh(coreGeo, coreMat);
-      group.add(core);
-
-      const haloRing = new THREE.Mesh(haloGeo, haloMat);
-      haloRing.rotation.x = Math.PI * 0.35;
-      group.add(haloRing);
-
-      const streamBeam = new THREE.Mesh(this.streamGeo, this.streamMat);
-      streamBeam.visible = alive;
-      this.scene.add(streamBeam);
-
-      this.scene.add(group);
-      this.spheres.push({
-        spec,
-        group,
-        shell,
-        core,
-        haloRing,
-        basePos,
-        hp: ENERGY_SPHERE_MAX_HP,
-        alive,
-        hitFlash: 0,
-        streamBeam,
-      });
-    }
+    // Build V2 Eye-First Void Energy Crystals atop all 8 sculpted arena pylons
+    this.eyeCrystals = new VoidEyeCrystalSystem(
+      this.scene,
+      getEndPillars(),
+      new Set(destroyedSpheres),
+      alreadyDefeated,
+      crystalQuality,
+      ENERGY_SPHERE_MAX_HP
+    );
   }
 
   public getActiveSphereCount(): number {
-    let alive = 0;
-    for (let i = 0; i < this.spheres.length; i++) {
-      if (this.spheres[i].alive) alive++;
-    }
-    return alive;
+    return this.eyeCrystals.getActiveCount();
   }
 
   public getDefenseMultiplier(): number {
-    return computeGuardianDefenseMultiplier(this.getActiveSphereCount(), this.spheres.length);
+    return computeGuardianDefenseMultiplier(
+      this.eyeCrystals.getActiveCount(),
+      this.eyeCrystals.crystals.length
+    );
   }
 
   public getDestroyedCrystalIndices(): number[] {
-    return this.spheres.filter((s) => !s.alive).map((s) => s.spec.index);
+    return this.eyeCrystals.getDestroyedIndices();
   }
 
   public getDragonPosition(): THREE.Vector3 {
@@ -1050,7 +969,7 @@ export class EndBossManager {
     const shieldsActive = alive > 0 && defMult < 1;
     return {
       active: !this.defeated,
-      name: 'Ender Guardian',
+      name: 'Void Guardian',
       hp: Math.max(0, Math.ceil(this.hp)),
       maxHp: this.maxHp,
       phase: this.phase,
@@ -1058,23 +977,20 @@ export class EndBossManager {
       shieldsActive,
       defenseMultiplier: defMult,
       crystalsAlive: alive,
-      crystalsTotal: this.spheres.length,
+      crystalsTotal: this.eyeCrystals.crystals.length,
       defeated: this.defeated,
     };
   }
 
   public markCrystalDestroyed(index: number, silent = false) {
-    const s = this.spheres.find((x) => x.spec.index === index);
-    if (!s || !s.alive) return;
-    s.alive = false;
-    s.hp = 0;
-    s.group.visible = false;
-    s.streamBeam.visible = false;
+    const crystal = this.eyeCrystals.markDestroyed(index, silent);
+    if (!crystal) return;
     if (!silent) {
-      this.callbacks.onBurstParticles?.(s.basePos.clone(), '#c084fc', 28, 10);
-      this.callbacks.onBurstParticles?.(s.basePos.clone(), '#f8fafc', 12, 7);
+      this.callbacks.onBurstParticles?.(crystal.basePos.clone(), '#38bdf8', 32, 12);
+      this.callbacks.onBurstParticles?.(crystal.basePos.clone(), '#22d3ee', 20, 9);
+      this.callbacks.onBurstParticles?.(crystal.basePos.clone(), '#f0f9ff', 14, 7.5);
       this.callbacks.onSound?.('sphere_shutdown');
-      // Disabling a sphere staggers and weakens the Guardian briefly!
+      // Disabling a crystal staggers and weakens the Guardian briefly!
       if (!this.defeated && this.phase !== 'dying' && this.phase !== 'dead') {
         this.staggerTimer = 2.6;
         this.phase = 'energy_weakened';
@@ -1115,61 +1031,40 @@ export class EndBossManager {
       this.phase = 'dead';
       this.hp = 0;
       this.rig.root.visible = false;
-      for (const s of this.spheres) {
-        s.alive = false;
-        s.group.visible = false;
-        s.streamBeam.visible = false;
-      }
+      this.eyeCrystals.hideAllImmediate();
     }
   }
 
-  private damageSphere(sphere: EnergySphereEntity) {
-    sphere.hp = Math.max(0, sphere.hp - 1);
-    sphere.hitFlash = 0.28;
-    if (sphere.hp <= 0) {
-      this.markCrystalDestroyed(sphere.spec.index, false);
-      this.callbacks.onCrystalDestroyed?.(sphere.spec.index, sphere.basePos.clone());
+  private damageCrystal(index: number) {
+    const c = this.eyeCrystals.crystals.find((x) => x.spec.index === index);
+    if (!c || c.state !== 'alive') return;
+    c.hp = Math.max(0, c.hp - 1);
+    if (c.hp <= 0) {
+      this.markCrystalDestroyed(c.spec.index, false);
+      this.callbacks.onCrystalDestroyed?.(c.spec.index, c.basePos.clone());
       // Feedback jolt damage to the Guardian when an active energy source collapses
       this.damageDragon(18, true);
     } else {
-      this.callbacks.onBurstParticles?.(sphere.basePos.clone(), '#c084fc', 12, 6);
+      this.eyeCrystals.triggerHitFeedback(c.spec.index);
+      this.callbacks.onBurstParticles?.(c.basePos.clone(), '#38bdf8', 14, 7);
       this.callbacks.onSound?.('sphere_hit');
     }
   }
 
   public tryDestroyCrystal(origin: THREE.Vector3, dir: THREE.Vector3, maxRange: number): boolean {
     if (this.defeated) return false;
-    let best: EnergySphereEntity | null = null;
-    let bestDist = maxRange;
-
-    for (const s of this.spheres) {
-      if (!s.alive) continue;
-      this.tempA.subVectors(s.group.position, origin);
-      const proj = this.tempA.dot(dir);
-      if (proj < 0 || proj > bestDist) continue;
-      this.raycasterTmp.copy(origin).addScaledVector(dir, proj);
-      const perp = this.raycasterTmp.distanceTo(s.group.position);
-      if (perp <= 2.65) {
-        best = s;
-        bestDist = proj;
-      }
-    }
-
+    const best = this.eyeCrystals.findClosestHitByRay(origin, dir, maxRange);
     if (!best) return false;
-    this.damageSphere(best);
+    this.damageCrystal(best.spec.index);
     return true;
   }
 
-  public checkCrystalHitByPoint(point: THREE.Vector3, radius = 2.4): boolean {
+  public checkCrystalHitByPoint(point: THREE.Vector3, radius = 2.5): boolean {
     if (this.defeated) return false;
-    for (const s of this.spheres) {
-      if (!s.alive) continue;
-      if (s.group.position.distanceTo(point) <= radius) {
-        this.damageSphere(s);
-        return true;
-      }
-    }
-    return false;
+    const hit = this.eyeCrystals.findHitByPoint(point, radius);
+    if (!hit) return false;
+    this.damageCrystal(hit.spec.index);
+    return true;
   }
 
   public tryDamageDragon(
@@ -1248,7 +1143,7 @@ export class EndBossManager {
       this.deathTimer = 3.6;
       this.deathBoomTick = 0;
       this.rig.deathBeams.visible = true;
-      for (const s of this.spheres) s.streamBeam.visible = false;
+      for (const c of this.eyeCrystals.crystals) c.streamBeam.visible = false;
       this.callbacks.onSound?.('death_start');
     }
   }
@@ -1301,50 +1196,26 @@ export class EndBossManager {
       }
     }
 
-    // Update Energy Spheres & live channeling beams to the Guardian core
+    // Update V2 Eye-First Void Energy Crystals & channeling beams to Guardian core
     this.rig.chestCore.getWorldPosition(this.tempCoreWorld);
-    const activeSpheres = this.getActiveSphereCount();
-    const energyRatio = this.spheres.length > 0 ? activeSpheres / this.spheres.length : 0;
+    const activeSpheres = this.eyeCrystals.getActiveCount();
+    const totalSpheres = this.eyeCrystals.crystals.length;
+    const energyRatio = totalSpheres > 0 ? activeSpheres / totalSpheres : 0;
+    const bossActive = !this.defeated && this.phase !== 'dying' && this.phase !== 'dead';
+    const combatIntensity =
+      this.phase === 'enraged'
+        ? 1.0
+        : this.phase === 'combat_prep' || this.phase === 'attack_execution'
+          ? 0.85
+          : this.phase === 'awakening'
+            ? 0.72
+            : this.phase === 'energy_weakened'
+              ? 0.2
+              : this.hasAwakened
+                ? 0.55
+                : 0.25;
 
-    for (let i = 0; i < this.spheres.length; i++) {
-      const s = this.spheres[i];
-      if (!s.alive) {
-        s.streamBeam.visible = false;
-        continue;
-      }
-      s.group.position.y = s.basePos.y + Math.sin(this.time * 2.1 + i * 0.85) * 0.45;
-      s.shell.rotation.y += dt * 0.85;
-      s.shell.rotation.x += dt * 0.42;
-      s.core.scale.setScalar(0.92 + Math.sin(this.time * 6.5 + i) * 0.14);
-      s.haloRing.rotation.z += dt * 1.4;
-      s.haloRing.rotation.y -= dt * 0.7;
-
-      const sMat = s.shell.material as THREE.MeshStandardMaterial;
-      if (s.hitFlash > 0) {
-        s.hitFlash = Math.max(0, s.hitFlash - dt);
-        sMat.emissive.setHex(0xffffff);
-        sMat.emissiveIntensity = 3.2;
-      } else {
-        sMat.emissive.setHex(0x9333ea);
-        sMat.emissiveIntensity = 1.2 + Math.sin(this.time * 4.2 + i) * 0.35;
-      }
-
-      if (!this.defeated && this.phase !== 'dying' && this.phase !== 'dead') {
-        s.streamBeam.visible = true;
-        this.tempA.copy(s.group.position);
-        this.tempMid.lerpVectors(this.tempA, this.tempCoreWorld, 0.5);
-        const beamLen = this.tempA.distanceTo(this.tempCoreWorld);
-        s.streamBeam.position.copy(this.tempMid);
-        s.streamBeam.scale.set(0.7 + energyRatio * 0.5, beamLen, 0.7 + energyRatio * 0.5);
-        this.tempDir.subVectors(this.tempCoreWorld, this.tempA).normalize();
-        this.tempQuat.setFromUnitVectors(this.tempUp, this.tempDir);
-        s.streamBeam.quaternion.copy(this.tempQuat);
-      } else {
-        s.streamBeam.visible = false;
-      }
-    }
-
-    this.streamMat.opacity = 0.34 + Math.sin(this.time * 12) * 0.14 + energyRatio * 0.25;
+    this.eyeCrystals.update(dt, playerPos, this.tempCoreWorld, bossActive, combatIntensity);
 
     if (this.defeated || this.phase === 'dead') {
       this.rig.root.visible = false;
@@ -1679,13 +1550,7 @@ export class EndBossManager {
     this.scene.remove(this.rig.root);
     for (const d of this.rig.disposables) d.dispose();
     this.textures.dispose();
-    for (const s of this.spheres) {
-      this.scene.remove(s.group);
-      this.scene.remove(s.streamBeam);
-    }
-    for (const d of this.sphereDisposables) d.dispose();
-    this.streamGeo.dispose();
-    this.streamMat.dispose();
+    this.eyeCrystals.dispose();
     for (const b of this.bolts) this.scene.remove(b.mesh);
     this.bolts.length = 0;
     this.boltGeo.dispose();
@@ -1923,6 +1788,9 @@ export class EndPortalFrameVisuals {
         g.rotation.y = FACING_YAW[meta.facing] ?? 0;
         this.scene.add(g);
         this.meshes.set(key, g);
+      } else {
+        const existingGroup = this.meshes.get(key)!;
+        existingGroup.rotation.y = FACING_YAW[meta.facing] ?? 0;
       }
     }
 

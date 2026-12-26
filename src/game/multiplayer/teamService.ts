@@ -1,4 +1,8 @@
-import { getFreshIdToken, getMpBaseUrl } from './socialService';
+import {
+  getFreshIdToken,
+  getMpBaseUrl,
+  isMpServerConfiguredForCurrentPlatform,
+} from './socialService';
 
 export type TeamDestinationKind = 'private' | 'public';
 export type TeamRole = 'leader' | 'member';
@@ -55,6 +59,9 @@ export interface CreateTeamRequest {
 }
 
 async function teamFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (!isMpServerConfiguredForCurrentPlatform()) {
+    throw new Error('Multiplayer server URL (VITE_MP_SERVER_URL) is not configured in this APK build.');
+  }
   const token = await getFreshIdToken();
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,

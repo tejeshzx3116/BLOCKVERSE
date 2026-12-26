@@ -824,7 +824,7 @@ export const SHAPED_RECIPES: ShapedRecipe[] = [
   },
   {
     id: 'end_stone_bricks_craft',
-    name: 'End Stone Bricks',
+    name: 'Void Stone Bricks',
     category: 'Building',
     gridSize: 2,
     pattern: ['EE', 'EE'],

@@ -64,17 +64,30 @@ async function startServer() {
     cors({
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
-        if (
-          origin.startsWith('http://localhost') ||
-          origin.startsWith('http://127.0.0.1') ||
-          origin.startsWith('https://localhost') ||
-          origin.startsWith('capacitor://') ||
-          origin.endsWith('.run.app') ||
-          origin.endsWith('.web.app') ||
-          origin.endsWith('.firebaseapp.com') ||
-          (process.env.APP_URL && origin === process.env.APP_URL)
-        ) {
+        if (process.env.APP_URL && origin === process.env.APP_URL.replace(/\/+$/, '')) {
           return callback(null, true);
+        }
+        try {
+          const parsed = new URL(origin);
+          if (parsed.protocol === 'capacitor:' && parsed.hostname === 'localhost') {
+            return callback(null, true);
+          }
+          if (
+            (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+            (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+          ) {
+            return callback(null, true);
+          }
+          if (
+            parsed.protocol === 'https:' &&
+            (parsed.hostname.endsWith('.run.app') ||
+              parsed.hostname.endsWith('.web.app') ||
+              parsed.hostname.endsWith('.firebaseapp.com'))
+          ) {
+            return callback(null, true);
+          }
+        } catch {
+          return callback(null, false);
         }
         return callback(null, false);
       },
